@@ -5264,6 +5264,13 @@ static void run_singly(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
 #define KEPT_PROBES 8u
 #define KEPT_RANGES (SPU_VTX_MAX_ATTRS + 1u)
 #define KEPT_VERTS_A_PICTURE 16384u
+/* The first picture of a level shows everything at once, none of it kept yet. All of that at once is more than the
+ * passing room holds for the pictures under way, and the main processor read the rest corner by corner: 40 to 100 ms
+ * and more. So once a picture has taken this much, what is new goes where it will stay at once. */
+#define KEPT_CROWDED (1536u << 10)
+/* Finding out which memory a shape is made of means reading all its commands. For a whole level in one picture that took
+ * 8 ms, so it is done for so many corners a picture; `seq` is from before the conversion, so nothing is missed by it. */
+#define KEPT_LOOKED_A_PICTURE 16384u
 typedef struct {
     u32 cmd, bytes, sig;        /* cmd 0: free */
     u32 used, made, retry, seq;
@@ -5276,6 +5283,7 @@ typedef struct {
 } RunKept;
 static RunKept s_kept[KEPT_MAX];
 static u32 s_kept_frame, s_kept_verts;      /* converted to keep this picture  */
+static u32 s_kept_looked;                   /* corners looked through for their memory, this picture */
 static u32 s_kept_reset;                    /* picture the room was given back */
 static int s_kept_waiting;
 u64 g_kept_hits, g_kept_made, g_kept_changed, g_kept_full;
@@ -5340,28 +5348,47 @@ static int kept_clean(RunKept *e)
     return 1;
 }
 
+static void kept_forget(void)
+{
+    extern void spu_vtx_keep_reset(void);
+    spu_vtx_keep_reset();
+    g_kept_full++;
+    memset(s_kept, 0, sizeof s_kept);
+    s_kept_reset = s_tex_frame;
+    s_kept_waiting = 1;
+}
+
+/* Between two levels hardly any of what is kept is still drawn. That is the time to give the room back, not the first
+ * picture of the next level, which needs all of it at once. */
+static u32 s_kept_live, s_kept_idle;        /* corners drawn from the store this picture; pictures in a row with few */
+int g_kept_forget;                          /* debug/forget.txt: now, whatever is drawn */
+static void kept_picture(void)
+{
+    extern u32 g_keep_used;
+    s_kept_idle = g_keep_used > 6u << 20 && s_kept_live < g_keep_used / (SPU_RV_BYTES * 12u) ? s_kept_idle + 1u : 0u;
+    s_kept_live = 0;
+    if (g_kept_forget && !s_kept_waiting) { g_kept_forget = 0; kept_forget(); return; }
+    if (s_kept_idle < 60u || s_kept_waiting || s_tex_frame - s_kept_reset <= 900u) return;
+    s_kept_idle = 0;
+    kept_forget();
+}
+
 /* Room in the store for `e`; 0 if there is none now. */
 static int kept_room(RunKept *e, u32 vtot, u32 itot)
 {
-    extern u8 *spu_vtx_keep_alloc(u32 bytes, u32 *io_off);
-    extern void spu_vtx_keep_reset(void);
+    extern u8 *spu_vtx_keep_alloc(u32 bytes, u32 *io_off, int again);
     extern u32 rsx_fence_done(void);
-    if (s_kept_waiting) {                   /* the RSX may still be reading the old ones */
-        if ((s32)(rsx_fence_done() - (s_kept_reset + 1u)) < 0) return 0;
-        spu_vtx_keep_reset();
-        s_kept_waiting = 0;
-    }
+    if (s_kept_waiting && (s32)(rsx_fence_done() - (s_kept_reset + 1u)) >= 0)
+        s_kept_waiting = 0;                 /* until then the RSX may still be reading the old ones */
     if (e->dst && e->room_v >= vtot && e->room_i >= itot) return 1;
-    e->dst = spu_vtx_keep_alloc(vtot * SPU_RV_BYTES, &e->io_off);
-    e->idx = e->dst ? spu_vtx_keep_alloc(itot * 2u + 16u, &e->idx_off) : NULL;
+    e->dst = spu_vtx_keep_alloc(vtot * SPU_RV_BYTES, &e->io_off, !s_kept_waiting);
+    e->idx = e->dst ? spu_vtx_keep_alloc(itot * 2u + 16u, &e->idx_off, !s_kept_waiting) : NULL;
     if (e->idx) { e->room_v = vtot; e->room_i = itot; return 1; }
     e->dst = NULL;
+    if (s_kept_waiting) return 0;
     e->retry = s_tex_frame + 60u;
     if (s_tex_frame - s_kept_reset > 900u) {    /* a new place: begin again */
-        g_kept_full++;
-        memset(s_kept, 0, sizeof s_kept);
-        s_kept_reset = s_tex_frame;
-        s_kept_waiting = 1;
+        kept_forget();
     }
     return 0;
 }
@@ -5418,6 +5445,7 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     extern u8 *spu_vtx_reserve(u32 cnt, u32 *io_off);
     extern u8 *spu_vtx_reserve_idx(u32 count, u32 *io_off);
     extern int spu_vtx_submit(const SpuVtxJob *j);
+    extern u32 spu_vtx_passing(void);
     extern uint64_t spu_vtx_skin_store(const void *src, unsigned bytes, u32 gen);
     extern int vtx_build_spu_run_job(const GXCPRegs *cp, unsigned vat, u32 first_vertex,
                                      u32 cmd_addr, u32 cmd_bytes, unsigned prims,
@@ -5432,27 +5460,37 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     u32 first_pos = 0, why = WHY_JOINTS;
     RunKept *kept = NULL;
 
-    (void)verts; (void)nidx;
-    if (prims < 2)
+    (void)nidx;
+    /* One shape alone gains nothing from a run, but it can stay converted like the others. Those of a few corners share
+     * draws instead (small_put). */
+    if (prims < 2 && (verts <= SMALL_CORNERS || (g->parser.cp.vcd_lo & 1u)))
         goto singly;
-    if (s_kept_frame != s_tex_frame) { s_kept_frame = s_tex_frame; s_kept_verts = 0; }
+    if (s_kept_frame != s_tex_frame) { s_kept_frame = s_tex_frame; s_kept_verts = s_kept_looked = 0; kept_picture(); }
     if (!(g->parser.cp.vcd_lo & 1u) && (why = WHY_NO_PLACE, kept = kept_find(cmd_addr, cmd_bytes, kept_sig(&g->parser.cp, vat))) != NULL) {
+        if (kept->ready && !kept->nr && s_kept_looked < KEPT_LOOKED_A_PICTURE &&
+            vtx_build_spu_job(&g->parser.cp, vat, cmd_addr + kept->first_pos + 3u, 1, 0, &job) == 0) {
+            s_kept_looked += kept->vtot;
+            kept_ranges(kept, &job, vsize);
+        }
         if (kept->ready) {
-            if (!kept_clean(kept)) {
+            if (kept->nr && !kept_clean(kept)) {
                 /* Left alone long enough that the RSX is done with the old one. */
                 g_kept_changed++;
                 kept->ready = 0;
                 kept->retry = s_tex_frame + (8u << (kept->fails < 7u ? kept->fails++ : 7u));
             } else if (s_tex_frame - kept->made < 64u + (kept->sig & 31u) || s_kept_verts >= KEPT_VERTS_A_PICTURE) {
                 g_kept_hits++;
+                s_kept_live += kept->vtot;
                 io_off = kept->io_off; idx_off = kept->idx_off;
                 vtot = kept->vtot; itot = kept->itot;
                 first_op = kept->first_op; first_pos = kept->first_pos;
                 goto issue;
             }
         }
-        if (!kept->ready && ((s32)(s_tex_frame - kept->retry) < 0 || s_kept_verts >= KEPT_VERTS_A_PICTURE)) { kept = NULL; why = WHY_WAITS; }
+        if (!kept->ready && ((s32)(s_tex_frame - kept->retry) < 0 || s_kept_verts >= KEPT_VERTS_A_PICTURE) &&
+            (kept->dst || kept->fails || spu_vtx_passing() < KEPT_CROWDED)) { kept = NULL; why = WHY_WAITS; }   /* with a place already, the RSX may be reading it */
     }
+    if (prims < 2 && !kept) goto singly;
     while (run_next(cmd_addr, cmd_bytes, vsize, &pos, &op, &n)) {
         if (nch == 0) { first_op = op; first_pos = pos; }
         if (nch == 0 || (ch[nch - 1].verts && ch[nch - 1].verts + n > RUN_CHUNK_VERTS)) {
@@ -5477,6 +5515,7 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     if (kept) why = WHY_KEPT_NOW;
     if (kept && !kept_room(kept, vtot, itot)) {
         kept = NULL; why = WHY_NO_ROOM;
+        if (prims < 2) goto singly;
     }
     s_why_runs[why]++; s_why_verts[why] += vtot;
     if (kept) {
@@ -5520,7 +5559,9 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
         ifirst += cn;
     }
     if (kept) {
-        kept_ranges(kept, &job, vsize);
+        kept->nr = 0;                       /* its memory is not known yet */
+        memset(kept->at, 0, sizeof kept->at);
+        if (s_kept_looked < KEPT_LOOKED_A_PICTURE) { s_kept_looked += vtot; kept_ranges(kept, &job, vsize); }
         kept->vtot = vtot; kept->itot = itot;
         kept->first_op = first_op; kept->first_pos = first_pos;
         kept->made = s_tex_frame;
