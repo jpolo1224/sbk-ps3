@@ -22,6 +22,9 @@
  * and src/common/phase_prof.h. */
 #include "../../common/phase_prof.h"
 #include "../../common/log.h"
+/* Off: with it whole scenes of another port vanished on a real console. */
+#define USE_ZCULL 0
+
 /* GX_STATE_RSX_TILE: whether the surfaces below are laid out in tiled regions
  * with a Zcull region over the depth buffer. */
 #include "gx_features.h"
@@ -1181,7 +1184,7 @@ ring_hook_done:;
                       "RAM; zcull disabled",
                       (unsigned)zc_w, (unsigned)zc_h,
                       (unsigned)GCM_ZCULL_RAM_SIZE_MAX);
-        } else {
+        } else if (USE_ZCULL) {
             rc = gcmBindZcull((u8)ZCULL_REGION, g_rsx.depth_offset,
                               zc_w, zc_h, 0 /* cullStart */,
                               GCM_ZCULL_Z24S8, GCM_SURFACE_CENTER_1,
