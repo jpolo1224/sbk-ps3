@@ -31,8 +31,11 @@ for x in t:
     begin = now; runs[at[k]] += 1
     for q in range(k, e):
         end = host[q] + size_of[q]
+        past = 0; usual = size_of[q] > 3 and code[end - 1] == 0x4E800421 and (code[end - 3] >> 16 == 0x8042 or code[end - 3] >> 26 == 32)   # a call with a usual target: that is taken to be the one
         for h in range(host[q], end):
+            if h < past: continue
             w = code[h]
+            if usual and (w >> 16 == 0x419E or w >> 26 == 18 and not w & 1): past = end
             if D[h] is None: D[h] = dec(w)
             S, R, lat, u, mem, more, reason = D[h]; ins += 1
             if two or u == unit or unit == 'b': now += 1; two = 0
@@ -73,3 +76,4 @@ print('what waits for a new store: where it is loaded, where it was stored, by w
 for (a, b, r), v in who.most_common(N): print('  %5.2f%% %8d  %08X <- %08X  r%d' % (100 * v / now, v, a, b, r))
 print('the pieces that cost most')
 for a, v in where.most_common(N): print('  %5.2f%% %8d  %08X %6d times' % (100 * v / now, v, a, runs[a]))
+if os.environ.get('PIECES'): open(os.environ['PIECES'], 'w').writelines('%08X %d %d\n' % (a, n, runs[a]) for a, n in where.items())     # every piece, for sums over functions

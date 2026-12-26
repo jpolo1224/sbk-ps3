@@ -71,7 +71,7 @@ struct Both {
         int s = 31 - i.d; c.cr = (c.cr & ~(1u << s)) | u32(r) << s; return true; }
 };
 
-static atomic<long> s_usual{0};
+static atomic<long> s_usual{0}, s_empty{0};
 struct Run {
     const Lift& L; const vector<u32>& hostIns; Mem gm, hm; Cpu g, h; vector<Wr> gw, hw; bool guestSave = false; u32 fifo = 0x91000003u;  // where the next byte for the graphics chip has to go
    
@@ -232,6 +232,8 @@ struct Run {
                     if ((w & 0xFFE0FFFFu) == 0x80400000u && (w == 0x80420000u || (L.at(u32(h.r[w >> 16 & 31])) >= 0 && L.entries.count(u32(h.r[w >> 16 & 31]))))) { u32 t = u32(hmem(h.r[w >> 16 & 31])); int g2 = L.at(t); if (g2 < 0) throw Out(); h.r[2] = HB + L.ins[g2].host; pch += 4; continue; }
                     host(w); if (++guard > 60 + int(end - row) / 4) throw Bad{"loop"}; if (ownb) break;
                 }
+                // the usual function has nothing in it, and ours goes on at once
+                if (me == 0x4E800421u && L.at(np) >= 0 && pch == HB + L.ins[k + 1].host && L.ins[L.at(np)].w == 0x4E800020u) for (auto& u : game::USUAL) if (u.at == pc && u.to == np) { const int e = L.at(np); np = guest(np); regs &= ~0x1FE1u | L.stays[e]; sure &= 0xFFFFC000u | L.after_call; s_empty++; break; }
                 // our link register holds our own addresses
                 for (size_t z = 0; z < gw.size() || z < hw.size(); z++) { if (z >= gw.size() || z >= hw.size()) throw Bad{"number of writes"}; Wr a = gw[z], b = hw[z]; if (a.a >> 8 == 0xCC0080) a.a = 0xCC008000u; if (a.v != b.v && a.n == 4) { int t = L.at(u32(a.v)); if (t >= 0 && (went(L, t, b.v) || went(L, t, b.v + 8))) b.v = a.v; else if (a.v == 0x80000100u && b.v == 0xF000) b.v = a.v; } if (a.a == 0xCC008000u && b.a == a.a && a.n == 4 && b.n == 4 && fl(u32(a.v)) != fl(u32(a.v)) && fl(u32(b.v)) != fl(u32(b.v))) continue;  /* no number: this program has one way to write it, a PS3 leaves the bits */
                 if (spare[z] || (a.a == b.a && a.v == game::SDA && b.v == game::R13)) continue;
@@ -270,6 +272,6 @@ int main(int c, char** v) {
     for (auto& e : s_hard) printf("hardware not recognized: %08X (%08X) goes to %08X\n", e.first, game::be32(&L.mem[e.first - game::MEM1]), e.second);
     for (auto& e : s_read) printf("read as data, but a place: %08X (%08X) by %08X\n", e.first, game::be32(&L.mem[e.first - game::MEM1]), e.second);
     printf("read after a call: floats %08X, second halves %08X\n", L.after_call, L.after_call2);
-    printf("the usual target reached %ld times\n", s_usual.load());
+    printf("the usual target reached %ld times, %ld of them an empty function that is passed over\n", s_usual.load(), s_empty.load());
     printf("%zu beginnings x %d, %lld instructions compared, %d runs differ\n", starts.size(), runs, total.load(), fails.load()); for (auto& e : kinds) printf("  %6d %s\n", e.second, e.first.c_str());
 }

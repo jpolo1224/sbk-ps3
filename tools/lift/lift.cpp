@@ -515,7 +515,11 @@ void Lift::run() {
             if (i.x == 16 && !i.rc) E(w);
             else if (i.x == 16) { E(mfs(2, 8)); E(Df(32, 2, 2, 0)); E(mts(2, 8)); E(w); note("jump looked up"); }
             else if (i.x == 528 && k && !ins[k].leader && ins[k - 1].at == pc - 4 && (ins[k - 1].w & 0xFC1FFFFFu) == 0x7C0903A6u && (w == 0x4E800421u || w == 0x4E800420u)) {
-                if (const u32 to = usual(pc); to && emit) { E(0x409E0000u | 12); buf.push_back({0x48000001u, to, 1}); E(0x48000000u | 8); note("straight to the usual one"); } E(w); }
+                if (const u32 to = usual(pc); to && emit) {   // looked up only when it is another one; past the call if the usual one does nothing
+                    int f = ins[k - 1].w >> 21 & 31; const int more = sure(f) ? 3 : 4;
+                    if (ins[at(to)].w == 0x4E800020u) { E(0x419E0000u | 4 * (more + 1)); note("nothing called"); }
+                    else { E(0x409E0000u | 12); buf.push_back({0x48000001u, to, 1}); E(0x48000000u | 4 * (more + 1)); note("straight to the usual one"); }
+                    if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); } E(w); }
             else if (i.x == 528) { E(mfs(2, 9)); E(Df(32, 2, 2, 0)); E(mts(2, 9)); E(w); note("jump looked up"); }
             else if (i.x == 50) trap("rfi");
             else E(w);
@@ -704,8 +708,8 @@ void Lift::run() {
             case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
             case 467: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1) E(w); else if (n == 9 && k + 1 < N && !ins[k + 1].leader && ins[k + 1].at == pc + 4 && (ins[k + 1].w == 0x4E800421u || ins[k + 1].w == 0x4E800420u)) {
                     // right before a jump to there: looked up at once
-                    int f = i.d; if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); note("jump looked up");
-                    if (const u32 to = usual(pc + 4)) { const u32 lo = to & 0xFFFF; E(Df(15, 2, i.d, int(int16_t(0x10000 - (to >> 16))))); E(10u << 26 | 28u << 21 | 2u << 16 | lo); } }
+                    if (const u32 to = usual(pc + 4)) { const u32 lo = to & 0xFFFF; E(Df(15, 2, i.d, int(int16_t(0x10000 - (to >> 16))))); E(10u << 26 | 28u << 21 | 2u << 16 | lo); }
+                    else { int f = i.d; if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); note("jump looked up"); } }
                 else if (n == 8 || n == 9) { if (!sure(i.d)) { E(clr(2, i.d)); E(mts(2, n)); } else E(w); } else { if (n >= 912 && n < 920) { const int g = n - 912; if (s.known >> i.d & 1) { s.gknown |= 1u << g; s.gval[g] = s.val[i.d]; note("format known"); if (packed_fixed[g] != ~0u && packed_fixed[g] != s.val[i.d]) bad("a fixed format changes"); } else {
                     // the kind is written down (ori rX,scale<<8,kind; the same in the upper half), the scale comes from the model: looked up now, for all that follows
                     int kind = -1, src = i.d; for (int j = k - 1; j > 0 && j > k - 24; j--) { D p(ins[j].w); if (p.op == 31 && p.x == 444 && int(p.a) == src && int(p.d) != src) break; if (p.op == 24 && int(p.a) == src) { if ((ins[j].w & 0xFFFF) < 8) kind = ins[j].w & 7; break; } if ((p.op == 14 || p.op == 15 || p.op == 32) && int(p.d) == src) break; }
