@@ -16,7 +16,7 @@ LIBS="-lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmod
 ( cd "$O" && "$B-ar" x "$L/librt.a" globfile.o && "$B-objcopy" --rename-section .ctors.65430=.ctors.65000 globfile.o && mv globfile.o o/ )
 SPRX=; [ -f "$L/lv2-sprx.o" ] && SPRX=$L/lv2-sprx.o
 # The game's code comes first: it stays where it is while ours grows, and an emulator needs to translate it only once
-link() { "$B-ld" --no-demangle --eh-frame-hdr --wrap=fopen --wrap=rename --wrap=__librt_readdir_r -T "$L/lv2.ld" -Map "$O/game.map" -o "$R/out/game.elf" "$L/lv2-crti.o" "$R/out/game/game.o" "$L/crtbegin.o" "$L/lv2-crt0.o" "$O"/o/*.o $1 -L"$L" \
+link() { "$B-ld" --no-demangle --eh-frame-hdr --wrap=fopen --wrap=rename --wrap=__librt_readdir_r -T "$L/lv2.ld" -Map "$O/game.map" -o "$R/out/game.elf" "$L/lv2-crti.o" "$R/out/game/game.o" "$O"/o/*glue*.o "$L/crtbegin.o" "$L/lv2-crt0.o" $(ls "$O"/o/*.o | grep -v glue) $1 -L"$L" \
   --start-group $LIBS --end-group "$L/crtend.o" "$L/lv2-crtn.o" $SPRX > "$O/link.log" 2>&1; }
 problems() { grep -oE "undefined reference to .*|cannot find .*|relocation truncated.*|multiple definition of [^;]*" "$O/link.log" | sort | uniq -c | sort -rn || true; }
 link || true

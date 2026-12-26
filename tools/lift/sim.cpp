@@ -70,7 +70,8 @@ struct Both {
 };
 
 struct Run {
-    const Lift& L; const vector<u32>& hostIns; Mem gm, hm; Cpu g, h; vector<Wr> gw, hw; bool guestSave = false; u32 fifo = 0x91000000u;
+    const Lift& L; const vector<u32>& hostIns; Mem gm, hm; Cpu g, h; vector<Wr> gw, hw; bool guestSave = false; u32 fifo = 0x91000003u;  // where the next byte for the graphics chip has to go
+   
     Run(const Lift& l, const vector<u32>& hi, u64 seed) : L(l), hostIns(hi), gm(l, seed), hm(l, seed) {}
     static constexpr u32 HB = 0x00100000u;
     u64 glr(u64 v) { return v; }
@@ -148,7 +149,7 @@ struct Run {
     void host(u32 w) {
         D i(w); Cpu& c = h; u32 next = pch + 4; u64 junk = mix(gw.size() * 77 + pch) << 32; auto R = [&](int r) { return c.r[r]; }; s64 imm = i.imm;
         auto rec = [&](u64 v) { if (i.rc) Both::cr(c, 0, s64(v) < 0 ? 8 : v ? 4 : 2); };
-        auto put = [&](u64 a, int n, u64 v) { hmem(a); hm.put(u32(a), n, v); u32 q = u32(a); if (q >= ctx::AT && q < ctx::AT + ctx::SIZE) return; if (q >= 0x91000000u && q < 0x91100000u) q = 0xCC008000u; hw.push_back({q, n, v}); };
+        auto put = [&](u64 a, int n, u64 v) { hmem(a); hm.put(u32(a), n, v); u32 q = u32(a); if (q >= ctx::AT && q < ctx::AT + ctx::SIZE) return; if (q >= 0x91000000u && q < 0x91100000u) { if (q != fifo) throw Bad{"the place in the graphics fifo"}; fifo += n; q = 0xCC008000u; } hw.push_back({q, n, v}); };
         // a PS3 stops the program at a float that is not at a multiple of 4
         auto even = [&](u64 a) { if (a >= 0x91000000u && a < 0x91100000u && a & 3) throw Bad{"alignment"}; };
         auto load = [&](int op, int d, u64 a) { hmem(a); u32 e = u32(a); switch (op & ~1) { case 32: c.r[d] = hm.get(e, 4); break; case 34: c.r[d] = hm.get(e, 1); break; case 40: c.r[d] = hm.get(e, 2); break; case 42: c.r[d] = s64(int16_t(hm.get(e, 2))); break; case 48: c.f[d] = nan1(fl(u32(hm.get(e, 4)))); break; case 50: c.f[d] = dbl(hm.get(e, 8)); break; default: throw Bad{"load"}; } };

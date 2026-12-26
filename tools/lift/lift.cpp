@@ -393,7 +393,7 @@ void Lift::run() {
             int d = i.imm; bool up = i.op & 1;
             if (fifo(i.a, d) && i.op == 54) bad("double to the fifo");
             if (fifo(i.a, d) && i.op == 52) { E(Df(52, i.d, 13, ctx::SPILL)); floats(1); break; }
-            if (fifo(i.a, d)) { int n = i.op == 38 ? 1 : i.op == 44 ? 2 : 4; if (up) { E(Df(14, i.a, i.a, d)); s.val[i.a] += d; } if (i.d == 2 && i.op < 48) bad("r2 stored"); if (emit) { place(); E(Df(i.op, i.d, 2, fifo_at)); fifo_at += n; } note("graphics fifo"); break; }
+            if (fifo(i.a, d)) { const int plain = up && i.op < 56 ? i.op & ~1 : i.op; int n = plain == 38 ? 1 : plain == 44 ? 2 : 4; if (up) { E(Df(14, i.a, i.a, d)); s.val[i.a] += d; } if (i.d == 2 && i.op < 48) bad("r2 stored"); if (emit) { place(); E(Df(plain, i.d, 2, fifo_at)); fifo_at += n; } note("graphics fifo"); break; }
             if (hw(i.a, d)) { hwtrap(i.a); if (up) { set(i.a, true, true); sum_to = i.a; } break; }
             if (i.op == 36 && close(i.d)) if (u32 e = fixed(i.a, d)) grew |= keeps.insert(e).second;
             if (i.op < 48 && i.d == 2) { if (i.a == 2 || up) bad("r2 stored"); int b = base(i.a, d); uses2(2); E(Df(i.op, 2, b, d)); break; }
