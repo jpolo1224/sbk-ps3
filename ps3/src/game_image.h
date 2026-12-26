@@ -36,13 +36,21 @@ constexpr uint32_t MISSIONS = 0x80674F30u, MISSION_COUNT = 116;   // ten bytes e
 constexpr uint32_t FAST[] = {0x80004000u, 0x80004050u, 0x8009BFBCu, 0x80560070u, 0x8053D4C8u, 0x80548D8Cu, 0x80548EA8u, 0x80549174u, 0x803E0B34u,
                              0x8053D410u, 0x8053D440u, 0x8053D470u, 0x8053D49Cu,      // what says that memory has changed
                              0x801DD254u, 0x801DD650u};    // plants in the wind, and their matrices and colours
-constexpr uint32_t LENGTH = 0x80549788u;  // x x + y y + z z
 constexpr uint32_t CACHE[] = {0x8053D3E4u};   // throws lines of the cache away: the PS3's caches agree with memory by themselves
 constexpr uint32_t ROOT = 0x80376BB4u;  // a square root bit by bit, rounded as the PS3's own instruction does it
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code
 // first (kernel.cpp: Waiting), where interrupts are taken.
 constexpr uint32_t WAITS[] = {0x803D04D0u, 0x80547164u, 0x805C7708u, 0x80089490u, 0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
+
+// Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line
+// of 128 bytes that is in none of its caches (tools/cache.cpp says where it waits). Before the instruction at `at`: the word at
+// reg + index + offset is an address (when `follow`), and the lines at that + near and that + far are asked for (far 0: only the
+// one). It may be any number: asking for a line that does not exist does nothing. The word itself has to lie in memory.
+struct Ahead { uint32_t at; uint8_t reg, index; int16_t offset; bool follow; int16_t near, far; };
+constexpr Ahead AHEAD[] = {
+    {0, 0, 0, 0, false, 0, 0},
+};
 
 // The game's one module: the HOME menu and the movie player. The game puts it in a free piece of memory; here it has a place of
 // its own, right above the Wii's first memory, so that it can be converted like the rest.

@@ -32,8 +32,9 @@ static bool close(Run& R, u32 i, int f) {
     static float worst = 0; const float d = fabsf(fl(g) - fl(o)); if (d > worst) { worst = d; if (d > 1e-3f) printf("  a place or colour %g away: %g and the game's %g\n", d, fl(o), fl(g)); } return d <= 5e-4f;
 }
 
+#include "own_test.h"
 int main(int c, char** v) {
-    static Lift L; if (!L.load(v[1])) return 1; L.run(); static vector<u32> none;
+    static Lift L; if (!L.load(v[1])) return 1; L.run(); if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2])); static vector<u32> none;
     if (c > 3 && atoi(v[3]) == 9) {     // the square root against the instruction
         int bad = 0, n = atoi(v[2]) * 20; for (int k = 0; k < n; k++) {
             u64 q = mix(k * 31 + 7); double x = k == 0 ? 0 : k == 1 ? -0.0 : k == 2 ? 1 : k == 3 ? INFINITY : k == 4 ? NAN : k % 5 == 0 ? double(float(q % 100000) / 7) : k % 5 == 1 ? dbl(q >> 1) : k % 5 == 2 ? dbl(q >> 14) : dbl((q >> 12) | u64(1000 + q % 47) << 52);
