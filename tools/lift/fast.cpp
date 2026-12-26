@@ -67,6 +67,7 @@ int main(int c, char** v) {
     } const int runs = c > 2 ? atoi(v[2]) : 400; int bad = 0; long long total = 0;
     const int only = c > 3 ? atoi(v[3]) : -1;
     for (int f = 0; f < 16; f++) if ((f < 9 || f > 12) && (only < 0 || f == only)) for (int n = 0; n < (f == 3 ? runs / 4 + 1 : runs); n++) {
+        static const vector<uint8_t> asLoaded = L.mem; if (n == 0) L.mem = asLoaded;   // a test may have put a table over code
         u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
         for (size_t i = 0; i < 0x40000; i += 4) { u32 x = u32(q = mix(q)); memcpy(&M[i], &x, 4); }
         u32 a = 0, b = 0, d = 0, e4 = 0; const u32 B = 0x80C00000u; bool words = false;
