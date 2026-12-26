@@ -2,6 +2,7 @@
 // and r2 as scratch; ours runs on a PS3 stack with the PS3's r2 and r13. No game code is in this file.
 #define CTX        0x7280           /* the shared block, from r13: see tools/lift/lift.h */
 #define C_LR       (CTX + 0x120)
+#define C_HLE      (CTX + 0x128)
 #define HOST_SP    (CTX + 0x13C)
 #define HOST_TOC   (CTX + 0x140)
 #define HOST_TLS   (CTX + 0x144)
@@ -35,6 +36,13 @@
     .type .\name, @function
 .\name:
 .endm
+
+// Where a function of the game's goes back to that ours had called as an interrupt (kernel.cpp)
+FUNC ps3_returned
+    lwz r2, C_HLE(r13)
+    mtctr r2
+    li r2, 0x7FFF
+    bctr
 
 // One of the game's functions that we replace: r2 = which.
 FUNC ps3_hle_entry

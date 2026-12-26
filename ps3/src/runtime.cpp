@@ -112,6 +112,7 @@ void ps3_drain_fifo() {
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN;
 extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {
     ps3_drain_fifo();
+    if (i == 0x7FFF) { kernel_returned(*c); c->pc = host_place(c->pc); if (inRam(c->lr, 4)) c->lr = host_place(c->lr); return 1; }  // glue.S: ps3_returned
     if (i >= T.hles || !s_hle[i]) ps3_fatal("the game called %08x, which has no function here", unsigned(i < T.hles ? T.hle[i] : i));
     s_last[s_lastN++ & 15] = i;
     if (i < 4096 && !(s_seen[i / 32] >> (i % 32) & 1)) { s_seen[i / 32] |= 1u << (i % 32); ps3_log("[call] %08x %s (from %08x)\n", unsigned(T.hle[i]), s_hle[i]->name, unsigned(gamePlace(c->lr))); }

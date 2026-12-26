@@ -5,6 +5,7 @@
 #include "game_image.h"
 #include "gx_front.h"
 #include <atomic>
+#include <deque>
 #include <ppu-lv2.h>
 
 void runtime_status(); void runtime_stack(uint32_t sp, uint32_t lr);
@@ -16,6 +17,9 @@ constexpr uint32_t KEPT = 0x46507273u;                                    // in 
 uint32_t s_id; std::atomic<bool> s_waiting{false};
 uint64_t s_alarm; bool s_alarmSet;  // the decrementer
 uint64_t s_idle, s_taken[2], s_switches;
+// Functions of the game's that ours want called, as an interrupt would
+struct Call { uint32_t function, first, second; }; std::deque<Call> s_calls; bool s_last;
+constexpr uint32_t RESCHEDULE = 0x80544BE4u;  // another thread may have become ready
 
 // OSContext: r0-r31, cr, lr, ctr, xer, f0-f31 (0x90), fpscr, srr0 (0x198), srr1, mode, state (0x1A2), gqr (0x1A4), second halves (0x1C8)
 void keep(uint32_t to, const CpuContext& c, bool all, uint32_t pc) {
@@ -49,24 +53,33 @@ void kernel_start() {
 void clock_alarm(uint64_t when);  // hw.cpp: rings then
 void kernel_decrement(uint32_t v) { s_alarm = int32_t(v) < 0 ? 0 : ticks() + v; s_alarmSet = true; clock_alarm(s_alarm); if (!s_alarm) at(PEND) = 1; }
 
+void kernel_call(uint32_t function, uint32_t first, uint32_t second) { if (s_calls.size() < 64) s_calls.push_back({function, first, second}); at(PEND) = 1; }
+extern "C" void ps3_returned();
+static void enter(CpuContext& c, const Call& call) {
+    void (*back)() = ps3_returned;  // glue.S: goes on in kernel_returned
+    c.pc = call.function; c.gpr[3] = call.first; c.gpr[4] = call.second; c.lr = uint32_t(**reinterpret_cast<uint64_t**>(&back));
+}
+
 // An interrupt that can be taken now: the game's handler is entered with the context it is to go back to.
 static bool take(CpuContext& c, uint32_t back) {
     if (!(at(MSR) & 0x8000u)) return false;
     const uint32_t context = at(CURRENT_CONTEXT); uint32_t handler = 0, kind = 0;
     if (hw_causes()) handler = DISPATCH, kind = 4;
     else if (s_alarmSet && ticks() >= s_alarm) { handler = DECREMENTER; kind = 8; s_alarmSet = false; }
-    if (!handler || !context) return false;
+    const bool own = !handler && !s_calls.empty();
+    if ((!handler && !own) || !context) return false;
     s_taken[kind == 8]++;
     keep(context, c, true, back); keepForms(context);
     at(MSR) &= ~0x8000u;
     c.gpr[1] -= 16; at(c.gpr[1]) = c.gpr[1] + 16;
+    if (own) { const Call call = s_calls.front(); s_calls.pop_front(); s_last = false; enter(c, call); return true; }
     c.gpr[3] = kind; c.gpr[4] = context; c.pc = handler; c.lr = back;
     return true;
 }
 // What is left to look at after an answer of "nothing now"
 static void settle() {
     at(PEND) = 0; std::atomic_thread_fence(std::memory_order_seq_cst);
-    if (hw_causes() || (s_alarmSet && ticks() >= s_alarm)) at(PEND) = 1;
+    if (hw_causes() || !s_calls.empty() || (s_alarmSet && ticks() >= s_alarm)) at(PEND) = 1;
 }
 // These two run as the game's own unless something is waiting (tools/lift/lift.cpp: soft)
 static bool allow(CpuContext& c, bool on) {
@@ -79,8 +92,7 @@ GAME_FUNCTION(0x80541740, OSEnableInterrupts) { return allow(c, true); }
 GAME_FUNCTION(0x80541754, OSRestoreInterrupts) { return allow(c, c.gpr[3] != 0); }
 
 GAME_FUNCTION(0x8053DAB0, OSSaveContext) { keep(c.gpr[3], c, false, c.lr); keepForms(c.gpr[3]); c.gpr[3] = 0; return false; }
-GAME_FUNCTION(0x8053DB30, OSLoadContext) {
-    const uint32_t from = c.gpr[3];
+static bool load(CpuContext& c, uint32_t from) {
     s_switches++;
     for (int i = 0; i < 32; i++) c.gpr[i] = at(from + 4 * i);
     at<uint16_t>(from + 0x1A2) &= ~2;
@@ -90,6 +102,12 @@ GAME_FUNCTION(0x8053DB30, OSLoadContext) {
     for (int g = 1; g < 8; g++) runtime_set_gqr(g, at(from + 0x1A4 + 4 * g));
     if (at(MSR) & 0x8000u) at(PEND) = 1;  // looked at the next time it allows interrupts
     return true;
+}
+GAME_FUNCTION(0x8053DB30, OSLoadContext) { return load(c, c.gpr[3]); }
+bool kernel_returned(CpuContext& c) {
+    if (!s_calls.empty()) { const Call call = s_calls.front(); s_calls.pop_front(); enter(c, call); return true; }
+    if (!s_last) { s_last = true; enter(c, {RESCHEDULE, 0, 0}); return true; }
+    return load(c, at(CURRENT_CONTEXT));
 }
 // No thread is ready: the loop in SelectThread that waits for one
 GAME_FUNCTION(0x80544B08, Idle) {

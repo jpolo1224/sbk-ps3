@@ -34,7 +34,7 @@ uint32_t s_fieldSeen, s_blockSeen; bool s_odd;
 void fields() {
     const uint32_t n = s_fields.load();
     if (n == s_fieldSeen) return;
-    s_fieldSeen = n; s_odd = !s_odd;
+    s_fieldSeen = n; s_odd = !s_odd; input_field();
     for (int i = 0; i < 4; i++) if (s_vi[0x18 + 2 * i] & 0x1000) s_vi[0x18 + 2 * i] |= 0x8000;
 }
 unsigned line() {  // of 525

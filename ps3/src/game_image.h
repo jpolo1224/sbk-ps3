@@ -28,7 +28,7 @@ constexpr uint32_t REAL_MODE = 0x805426D0u;
 // called instead (kernel.cpp).
 constexpr uint32_t SOFT[] = {0x80541740u, 0x80541754u};
 // Places that our code enters: the idle loop, and the handlers for interrupts and the clock
-constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0u};
+constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0u, 0x80544BE4u};
 
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code
 // first (kernel.cpp: Waiting), where interrupts are taken.

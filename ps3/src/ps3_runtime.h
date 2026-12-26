@@ -41,6 +41,8 @@ const char* ps3_seconds();
 
 // ---- kernel.cpp: interrupts, which the game takes when it allows them
 void kernel_ring();                            // something may have happened: from any thread
+void kernel_call(uint32_t function, uint32_t first, uint32_t second);  // one of the game's functions, as an interrupt: from the game's thread
+bool kernel_returned(CpuContext& c);
 void kernel_decrement(uint32_t value);
 void kernel_status();
 bool kernel_waiting(CpuContext& c);            // in front of a loop that waits (game_image.h: WAITS)
@@ -53,6 +55,8 @@ void hw_start();
 uint32_t ipc_read(uint32_t reg);
 void ipc_write(uint32_t reg, uint32_t value);
 bool ipc_wants();
+// ---- input.cpp
+void input_field();
 // ---- sound.cpp
 void sound_start(uint32_t rate);
 void sound_push(const uint8_t* bigEndianRightLeft, uint32_t bytes);
