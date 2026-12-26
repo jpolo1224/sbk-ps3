@@ -3858,6 +3858,7 @@ static struct {
     int spu;                    /* vertices in the SPU arena (main memory)  */
     int alone;                  /* what follows is not of its kind (g_xf_pair) */
     int mat; u32 mat_gen;       /* the channel's colour goes with the corners (g_xf_mat_carry) */
+    int lit;                    /* small, and with its normals turned as well */
     int small;                  /* and put in their place here (small_put)  */
     int carry;                  /* with colour register c0 in the corners   */
     u32 xf_rest, bp_rest;       /* XF but for the matrices that place it, BP but for c0 */
@@ -3980,6 +3981,7 @@ u64 g_small_joined, g_small_begun, g_small_cut[6];
 u64 g_small_no[2][5];                      /* small shapes that go to an SPU after all, out of a list and out of the ring: what they are, their joints, texture places from corners, from directions, format */
 struct { u32 at, n; } g_small_xf[24];      /* the matrix memory whose change ended a shared draw, for the log */
 
+static int s_small_lit;
 static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
 {
     extern u32 g_cp_generation;
@@ -4013,7 +4015,7 @@ static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
             s->scale = k.v;
         }
         off += t->mode == SVM_DIRECT ? bytes : t->mode == SVM_IDX8 ? 1u : 2u;
-        if (t->kind == SVA_COL1 || t->kind == SVA_NRM || t->kind > SVA_TEX0 + 3) continue;   /* stepped over */
+        if (t->kind == SVA_COL1 || t->kind > SVA_TEX0 + 3) continue;   /* stepped over */
         s_small.n++;
     }
     s_small.ok = off == vsize && s_small.n != 0 && s_small.a[0].kind == SVA_POS;
@@ -4021,7 +4023,7 @@ static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
 }
 
 /* Puts n corners where position matrix pn has them. */
-static int small_put(const GXState *g, u32 addr, u32 n, u32 vsize, u32 carried, const u32 *mat, RenderVertex *out)
+static int small_put(const GXState *g, u32 addr, u32 n, u32 vsize, u32 carried, const u32 *mat, int lit, RenderVertex *out)
 {
     static const vector unsigned char pick[7] = {
         {16,16,16,0, 16,16,16,1, 16,16,16,2, 16,16,16,16},      /* u8  */
@@ -4041,17 +4043,25 @@ static int small_put(const GXState *g, u32 addr, u32 n, u32 vsize, u32 carried, 
     const u8 *p = (const u8 *)mem_ptr(addr);
     union { u32 u[4]; vector float v; } behind;         /* no normal, and the colour that goes along */
     u32 i, k;
+    vector float n0 = zero, n1 = zero, n2 = zero;       /* lit: the normal turns with the shape */
     union { u32 u[4]; vector unsigned int v; } own;     /* the shape's one colour (g_xf_mat_carry), or white */
     if (!p) return 0;
+    if (lit) {
+        const u32 *nr = &g->xf.mem[0x400u + 3u * (g->xf.mem[0x1018] & 31u)];
+        const vector float u0 = vld_u(nr), u1 = vld_u(nr + 3), u2 = vld_u(nr + 6);
+        const vector float d0 = vec_mergeh(u0, u2), d1 = vec_mergeh(u1, zero);
+        n0 = vec_mergeh(d0, d1); n1 = vec_mergel(d0, d1); n2 = vec_mergeh(vec_mergel(u0, u2), vec_mergel(u1, zero));
+    }
     own.u[0] = own.u[1] = own.u[2] = 0; own.u[3] = mat ? *mat : ~0u;
     behind.u[0] = behind.u[1] = 0; behind.u[2] = 0x3F800000u; behind.u[3] = carried;
     for (i = 0; i < n; i++, p += vsize) {
-        vector float at = zero, tex[4] = { zero, zero, zero, zero };
+        vector float at = zero, nrm = behind.v, tex[4] = { zero, zero, zero, zero };
         vector unsigned int col = own.v;
         for (k = 0; k < s_small.n; k++) {
             const SmallAttr *s = &s_small.a[k];
             const u8 *from = p + s->off;
             vector unsigned char q;
+            if (s->kind == SVA_NRM && !lit) continue;
             if (s->mode != SVM_DIRECT) from = s->base + (s->mode == SVM_IDX8 ? (u32)from[0] : (u32)from[0] << 8 | from[1]) * s->stride;
             q = vec_perm(vec_ld(0, from), vec_ld(15, from), vec_lvsl(0, from));
             if (s->kind == SVA_COL0) {
@@ -4062,12 +4072,13 @@ static int small_put(const GXState *g, u32 addr, u32 n, u32 vsize, u32 carried, 
                 vector float v = (vector float)vec_perm(q, (vector unsigned char)zero, pick[s->pick]);
                 if (s->fmt != SVF_F32) v = vec_ctf((vector signed int)v, 0);
                 v = vec_madd(v, s->scale, zero);
-                if (s->kind == SVA_POS) at = v; else tex[s->kind - SVA_TEX0] = v;
+                if (s->kind == SVA_POS) at = v; else if (s->kind == SVA_NRM) nrm = v; else tex[s->kind - SVA_TEX0] = v;
             }
         }
         at = vec_madd(vec_splat(at, 0), c0, vec_madd(vec_splat(at, 1), c1, vec_madd(vec_splat(at, 2), c2, c3)));
         vec_st(vec_sel(at, (vector float)col, last), 0, (f32 *)&out[i]);
-        vec_st(behind.v, 16, (f32 *)&out[i]);
+        if (lit) nrm = vec_sel(vec_madd(vec_splat(nrm, 0), n0, vec_madd(vec_splat(nrm, 1), n1, vec_madd(vec_splat(nrm, 2), n2, zero))), behind.v, last);
+        vec_st(nrm, 16, (f32 *)&out[i]);
         vec_st(vec_perm(tex[0], tex[1], pair), 32, (f32 *)&out[i]);
         vec_st(vec_perm(tex[2], tex[3], pair), 48, (f32 *)&out[i]);
     }
@@ -4078,7 +4089,7 @@ static int small_put(const GXState *g, u32 addr, u32 n, u32 vsize, u32 carried, 
 static int small_fits(const GXState *g, const XFProgramInfo *info, GXPrimitive prim, u32 n)
 {
     unsigned k;
-    if (n > SMALL_CORNERS || !batch_joinable(prim) || info->uses_posmtx || g_xf_mirror || !g_batch_enable) return 0;
+    if (n > SMALL_CORNERS || !batch_joinable(prim) || g_xf_mirror || !g_batch_enable) return 0;
     for (k = 0; k < info->texgens && k < GX_NUM_TEXCOORD; k++)
         if ((g->xf.mem[0x1040 + k] >> 7 & 0x1Fu) <= 1u) return 0;
     return 1;
@@ -4110,6 +4121,7 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
 {
     extern u32 g_bp_generation, g_xf_generation, g_cp_generation, g_xf_rest_generation;
     s_batch.small       = small;
+    s_batch.lit         = s_small_lit;
     s_batch.alone       = (int)g_xf_pair;
     s_batch.carry       = small && g_tev_carry;
     s_batch.mat         = small && g_xf_mat_carry;
@@ -4197,7 +4209,7 @@ static int batch_append(const GXState *g, GXPrimitive prim, unsigned vat,
         if (first + n > 0xFFFFu)
             return 0;
         if (s_batch.small) {
-            if (!small_put(g, data_addr, n, vertex_size, carried, s_batch.mat ? &g->xf.mem[0x100C] : NULL, (RenderVertex *)dst)) return 0;
+            if (!small_put(g, data_addr, n, vertex_size, carried, s_batch.mat ? &g->xf.mem[0x100C] : NULL, s_batch.lit, (RenderVertex *)dst)) return 0;
             s_batch.xf_gen = g_xf_generation;
             g_small_joined++;
             goto joined;
@@ -4801,11 +4813,12 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
         if (vertex_count <= SMALL_CORNERS && small_fits(g, sh->xinfo, prim, vertex_count) && small_format(g, vat, data_addr, vertex_size)) {
             u32 io_off;
             u8 *dst = spu_vtx_reserve(vertex_count, &io_off);
-            if (dst && small_put(g, data_addr, vertex_count, vertex_size, carried, g_xf_mat_carry ? &g->xf.mem[0x100C] : NULL, (RenderVertex *)dst)) {
+            if (dst && small_put(g, data_addr, vertex_count, vertex_size, carried, g_xf_mat_carry ? &g->xf.mem[0x100C] : NULL, (int)sh->xinfo->uses_posmtx, (RenderVertex *)dst)) {
                 posmtx_idx = 0xFFu;
                 spu_draw_io_off = io_off;
                 s_spu_dst = dst;
                 spu_draw_active = small = 1;
+                s_small_lit = (int)sh->xinfo->uses_posmtx;
                 g_small_begun++;
                 goto decode_done;
             }
