@@ -10,8 +10,8 @@
  * spu_vtx_shared.h): whole-line DMAs are MFC-legal at any size and the two
  * processors never contend for a line.
  *
- * LS budget (256KB total): 64K stream + 64K window + 44K output + ~10K code
- * and statics, leaving ~70K of stack. */
+ * LS budget (256KB total): 64K stream + 64K window + 32K pieces of far arrays
+ * + 16K output + 16K indices + ~40K other tables and code; the rest is stack. */
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
 #include <sys/spu_thread.h>
@@ -23,12 +23,15 @@
 #define TAG_DONE 2
 #define TAG_NEXT 3
 
+/* Corners at a time: the PPU cuts runs at 256 (RUN_CHUNK_VERTS), so nearly every job is one. */
+#define CHUNK 256u
+
 static uint8_t  line_in[SPU_LINE]   __attribute__((aligned(128)));
 static uint8_t  line_out[SPU_LINE]  __attribute__((aligned(128)));
 static SpuVtxJobSlot jobslot[2]     __attribute__((aligned(128)));   /* the job at work, and the one after it */
 static uint8_t  stream_buf[64*1024] __attribute__((aligned(128)));
 static uint8_t  window_buf[SPU_VTX_MAX_WINDOW] __attribute__((aligned(128)));
-static float    out_buf[(SPU_VTX_MAX_VERTS + 4) * SPU_RV_FLOATS] __attribute__((aligned(128)));
+static float    out_buf[(CHUNK + 4) * SPU_RV_FLOATS] __attribute__((aligned(128)));
 static uint32_t skin_buf[SPU_SKIN_U32S] __attribute__((aligned(128)));
 
 static uint64_t g_ring;
@@ -265,13 +268,12 @@ static const uint8_t piece_none[32] __attribute__((aligned(16)));
  * A corner at a time meant a switch and a few badly guessed branches for each
  * attribute of each corner: 280 cycles a corner in long shapes, and thousands
  * in short ones. Now a job goes through in steps, each a short loop without a
- * branch over up to 512 corners: where every corner's record is (vptr), what
+ * branch over up to 256 corners: where every corner's record is (vptr), what
  * its indices are, where the attribute lies (sptr), and the attribute itself,
  * converted by one shuffle. Everything goes in groups of four; the last group
  * repeats the last corner, and what it writes too much is overwritten or never
  * sent. tools/spu_time.cpp says what a picture costs, and whether two builds
  * of this program write the same. */
-#define CHUNK SPU_VTX_MAX_VERTS
 
 typedef struct {
     vec_float4 scale;
@@ -784,7 +786,7 @@ static void run_job(const SpuVtxJob *j)
     }
     if (win_used) dma_wait(TAG_IN);
 
-    /* Output goes out in chunks: 512 corners are a multiple of 128 bytes, so
+    /* Output goes out in chunks: 256 corners are a multiple of 128 bytes, so
      * every chunk after the first starts DMA-aligned. dest_ea is 16-aligned
      * and its reservation a whole number of vertex PAIRS (spu_vtx_reserve). */
     while (n) {
