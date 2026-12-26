@@ -53,7 +53,11 @@ void kernel_start() {
 void clock_alarm(uint64_t when);  // hw.cpp: rings then
 void kernel_decrement(uint32_t v) { s_alarm = int32_t(v) < 0 ? 0 : ticks() + v; s_alarmSet = true; clock_alarm(s_alarm); if (!s_alarm) at(PEND) = 1; }
 
-void kernel_call(uint32_t function, uint32_t first, uint32_t second) { if (s_calls.size() < 64) s_calls.push_back({function, first, second}); at(PEND) = 1; }
+void kernel_call(uint32_t function, uint32_t first, uint32_t second) {
+    if (!inRam(function, 4)) { ps3_log("[os] not a function to call: %08x\n", unsigned(function)); return; }
+    if (s_calls.size() < 64) s_calls.push_back({function, first, second});
+    at(PEND) = 1;
+}
 extern "C" void ps3_returned();
 static void enter(CpuContext& c, const Call& call) {
     void (*back)() = ps3_returned;  // glue.S: goes on in kernel_returned

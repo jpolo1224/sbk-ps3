@@ -53,7 +53,7 @@ GAME_FUNCTION(0x803D4BE4, WPADSetSamplingCallback) SWAP(s_sampling)
 GAME_FUNCTION(0x803D4C6C, WPADSetConnectCallback) SWAP(s_connect)
 GAME_FUNCTION(0x803D4CF4, WPADSetExtensionCallback) SWAP(s_extension)
 GAME_FUNCTION(0x803D4D50, WPADGetDataFormat) GIVE(good(c.gpr[3]) ? s_format : 0)
-GAME_FUNCTION(0x803D4D94, WPADSetDataFormat) { if (!good(c.gpr[3])) GIVE(-1) s_format = c.gpr[4]; answer(c.gpr[5], 0, 0); GIVE(0) }
+GAME_FUNCTION(0x803D4D94, WPADSetDataFormat) { if (!good(c.gpr[3])) GIVE(-1) s_format = c.gpr[4]; GIVE(0) }
 GAME_FUNCTION(0x803D4EA0, WPADGetInfoAsync) {
     if (!good(c.gpr[3])) { answer(c.gpr[5], c.gpr[3], -1); GIVE(-1) }
     const uint32_t i = c.gpr[4]; at(i) = 1; at(i + 4) = 0; at(i + 8) = 1; at(i + 12) = 0; at(i + 16) = 0; at(i + 20) = 0x04010000u;
