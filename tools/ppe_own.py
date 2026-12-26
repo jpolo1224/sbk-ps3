@@ -8,8 +8,23 @@ import importlib.util, os
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ppe.py')).read(); src = src[src.index("F, V, CR"):src.index("tot = collections.Counter()")]; exec(src)
 d = open(args[0], 'rb').read(); pics = struct.unpack('>f', d[:4])[0]; cnt = struct.unpack('>%dI' % (len(d) // 4 - 1), d[4:]); N = int(args[3]) if len(args) > 3 else 45; only = args[4] if len(args) > 4 else None
 e = open(args[1], 'rb').read(); shoff = struct.unpack('>Q', e[40:48])[0]; shn = struct.unpack('>H', e[60:62])[0]; secs = [struct.unpack('>IIQQQQIIQQ', e[shoff + 64 * i:shoff + 64 * i + 64]) for i in range(shn)]
-names = [l.split() for l in subprocess.run([args[2].replace('objdump', 'nm'), '-C', '-n', args[1]], capture_output=True, text=True).stdout.splitlines()]
-start = [int(x[0], 16) for x in names if x[-1] == '__start_blkcnt'][0]; syms = [(int(x[0], 16), ' '.join(x[2:])) for x in names if len(x) > 2 and x[1] in 'tTwW']; sa = [s[0] for s in syms]
+def at_(a, n):       # the file's bytes at an address
+    for x in secs:
+        if x[1] == 1 and x[2] & 2 and x[3] <= a < x[3] + x[5]: return e[x[4] + a - x[3]:x[4] + a - x[3] + n]
+syms = {}; start = 0; code_ = [(x[3], x[3] + x[5]) for x in secs if x[1] == 1 and x[2] & 5 == 4]
+for x in secs:
+    if x[1] != 2: continue
+    st = secs[x[6]]
+    for o in range(x[4], x[4] + x[5], 24):
+        n, info, other, shndx, v, size = struct.unpack('>IBBHQQ', e[o:o + 24]); name = e[st[4] + n:e.index(b'\0', st[4] + n)].decode()
+        if name == '__start_blkcnt': start = v
+        if (info & 15) != 2 and not (name and name[0] == '.' and (info & 15) == 0 and name[1:2] != 'L'): continue
+        if not any(a <= v < b for a, b in code_):
+            q = at_(v, 8)
+            if not q: continue
+            v = struct.unpack('>Q', q)[0]       # through its descriptor
+        if name: syms[v] = name.lstrip('.')
+f_ = subprocess.run(['c++filt'], input='\n'.join(syms.values()), capture_output=True, text=True).stdout.split('\n'); syms = sorted(zip(syms, f_)); sa = [q[0] for q in syms]
 OUT = collections.defaultdict(lambda: [0.0, 0.0, 0.0]); why = collections.Counter(); blocks = []; total = 0; ins = 0
 def model(ws, f):
     ready = [0] * 128; ver = [0] * 32; now = 0; unit = ''; two = 0; last = {}; w8 = collections.Counter()
@@ -36,7 +51,7 @@ def model(ws, f):
     for k, v in w8.items(): why[k] += v * f
     return now + 1
 for s in secs:
-    if s[1] != 1 or not s[2] & 4: continue
+    if s[1] != 1 or s[2] & 5 != 4: continue
     code = struct.unpack('>%dI' % (s[5] // 4), e[s[4]:s[4] + s[5] // 4 * 4]); base = s[3]; marks = []
     for i in range(len(code) - 8):
         if code[i] == 0xF961FEC0 and code[i + 1] == 0xF981FEB8 and code[i + 7] == 0xE961FEC0:

@@ -18,7 +18,7 @@ uint32_t hw_blocks_lost();                // hw.cpp
 
 uint64_t kernel_idle(), dsp_frames();
 void ps3_free_memory(unsigned* system, unsigned* own);
-extern "C" int g_pixel_report; extern "C" uint32_t g_narrow_pictures, g_narrow_changes; extern "C" volatile int rsx_hold_flips; extern "C" volatile uint32_t g_flips_lost; extern "C" uint64_t g_rsx_behind_ticks; extern "C" uint32_t g_rsx_behind_count, g_rsx_behind_long;
+extern "C" const uint32_t* const g_bp_registers; extern "C" int g_pixel_report; extern "C" uint32_t g_narrow_pictures, g_narrow_changes; extern "C" volatile int rsx_hold_flips; extern "C" volatile uint32_t g_flips_lost; extern "C" uint64_t g_rsx_behind_ticks; extern "C" uint32_t g_rsx_behind_count, g_rsx_behind_long;
 extern "C" {
 void spu_vtx_health(uint32_t* left_out, uint32_t* first4, uint32_t* one_by_one, uint32_t* odd);
 struct GxSink {  // the same table as in ps3/gx/src/platform/ps3/renderer_glue.c
@@ -235,6 +235,8 @@ void showNow() {
 }
 inline void before() { if (s_later) showNow(); }
 void finished() { joinForGame(); s_finish.fetch_add(1, std::memory_order_release); kernel_ring(); }
+// registers whose writing does something: 45, 47, 48, 52, 64 to 68, FE
+constexpr uint32_t ACTS[8] = {0, 0, 1u << 5 | 1u << 7 | 1u << 8 | 1u << 18, 0x1Fu << 4, 0, 0, 0, 1u << 30};
 void loadBp(uint32_t w) {
     if (s_later) { if (w == 0x45000002u) { finished(); showNow(); s_sink->load_bp(s_sink->ctx, w); return; } showNow(); }
     if (w >> 24 >= 0x49 && w >> 24 < 0x51) s_skipBp[(w >> 24) - 0x49] = w;
@@ -244,6 +246,8 @@ void loadBp(uint32_t w) {
         if (!s_skip.now) s_sink->load_bp(s_sink->ctx, w);
         return;
     }
+    // most writes say what is there already (0xFE: a mask for the next write; none is waiting while it is all ones)
+    if (g_bp_registers[w >> 24] == (w & 0xFFFFFF) && g_bp_registers[0xFE] == 0xFFFFFF && !(ACTS[w >> 29] >> (w >> 24 & 31) & 1)) return;
     s_sink->load_bp(s_sink->ctx, w);
     switch (w >> 24) {
         case 0x45: if (w & 2) finished(); break;  // the game may change its corners now
@@ -258,13 +262,12 @@ bool joinable(uint8_t op) { const uint8_t k = op & 0xF8; return k == 0x80 || k =
 uint32_t indices(uint8_t op, uint32_t n) { switch (op & 0xF8) { case 0x90: return n / 3 * 3; case 0x98: case 0xA0: return n >= 3 ? (n - 2) * 3 : 0; default: return n / 4 * 6; } }
 
 // The last commands read, for the log when one is not known: then the size of one before it was wrong
-struct Seen { const uint8_t* at; uint32_t n, size; uint8_t op, a; } s_seen[16]; unsigned s_seenN;
-inline void saw(const uint8_t* at, uint8_t op, uint8_t a, uint32_t n, uint32_t size) { s_seen[s_seenN++ & 15] = {at, n, size, op, a}; }
+const uint8_t* s_seen[16]; unsigned s_seenN;
 void lost(const uint8_t* start, const uint8_t* p, const uint8_t* end, bool list) {
     static unsigned times = 0; if (times >= 3 || s_unknown >= 8) return; times++;
     ps3_log("[gx] lost at %p (%s, begins at %p), corners %08x %08x\n", (const void*)p, list ? "a list" : "the stream", (const void*)start, unsigned(s_vcdLo), unsigned(s_vcdHi));
     for (unsigned i = 0; i < 8; i++) if (s_sizeKnown >> i & 1) ps3_log("[gx]   format %u: %08x %08x %08x, %u bytes\n", i, unsigned(s_vatA[i]), unsigned(s_vatB[i]), unsigned(s_vatC[i]), unsigned(s_size[i]));
-    for (unsigned i = 0; i < 16; i++) { const Seen& e = s_seen[(s_seenN + i) & 15]; ps3_log("[gx]   %p: %02x %02x, %u of %u\n", (const void*)e.at, e.op, e.a, unsigned(e.n), unsigned(e.size)); }
+    for (unsigned i = 0; i < 16; i++) if (const uint8_t* e = s_seen[(s_seenN + i) & 15]) ps3_log("[gx]   %p: %02x %02x%02x%02x%02x\n", (const void*)e, e[0], e[1], e[2], e[3], e[4]);
     const uint8_t* q = p - start > 160 ? p - 160 : start;
     for (; q < end && q < p + 64; q += 32) { char line[72]; unsigned k = 0; for (unsigned i = 0; i < 32 && q + i < end; i++) k += unsigned(snprintf(line + k, 4, "%02x", q[i])); ps3_log("[gx]   %p %s\n", (const void*)q, line); }
 }
@@ -272,6 +275,8 @@ void lost(const uint8_t* start, const uint8_t* p, const uint8_t* end, bool list)
 // Reads whole commands; what is left of one that has not arrived in full waits for the next turn.
 size_t parse(const uint8_t* const start, size_t n, bool list) {
     const uint8_t *p = start, *const end = start + n;
+    unsigned seen = s_seenN;  // kept here: read back right after it is stored, it would cost more than all the rest
+    const auto saw = [&seen](const uint8_t* at) { s_seen[seen++ & 15] = at; };
     while (p < end) {
         const size_t have = size_t(end - p);
         const uint8_t op = *p;
@@ -280,8 +285,8 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
             before();
             const unsigned vat = op & 7; const uint32_t count = rd<uint16_t>(p + 1), size = vertexSize(vat);
             const size_t total = 3 + size_t(count) * size;
-            saw(p, op, 0, count, size);
-            if (!size && count) { lost(start, p, end, list); s_unknown++; p += 3; continue; }
+            saw(p);
+            if (!size && count) { s_seenN = seen; lost(start, p, end, list); s_unknown++; p += 3; continue; }
             if (have < total) break;
             if (list && count && joinable(op)) {  // the strips of one shape go over together
                 const uint8_t *q = p + total, *stop = q; uint32_t prims = 1, corners = count, index = indices(op, count);
@@ -299,12 +304,12 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
         }
         switch (op) {
             case 0x00: case 0x44: case 0x48: p++; continue;
-            case 0x08: if (have < 6) goto out; saw(p, op, p[1], 1, rd<uint32_t>(p + 2)); before(); loadCp(p[1], rd<uint32_t>(p + 2)); p += 6; continue;
+            case 0x08: if (have < 6) goto out; saw(p); before(); loadCp(p[1], rd<uint32_t>(p + 2)); p += 6; continue;
             case 0x10: {
                 if (have < 5) goto out;
                 const uint32_t head = rd<uint32_t>(p + 1); const unsigned count = (head >> 16 & 15) + 1;
                 if (have < 5 + count * 4) goto out;
-                saw(p, op, 0, count, head);
+                saw(p);
                 before();
                 uint32_t v[16]; std::memcpy(v, p + 5, count * 4);
                 s_sink->load_xf(s_sink->ctx, uint16_t(head), v, count);
@@ -321,23 +326,24 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
                 if (have < 9) goto out;
                 before();
                 const uint32_t a = rd<uint32_t>(p + 1) | 0x80000000u, size = rd<uint32_t>(p + 5);
-                saw(p, op, 0, size, a);
+                saw(p);
                 p += 9;
                 if (list) { s_unknown++; continue; }
                 s_lists++;
                 if (!size) continue;
                 if (!inRam(a, size)) { if (s_unknown++ < 8) ps3_log("[gx] display list %08x (%x bytes) is outside the game's memory\n", a, size); continue; }
-                parse(reinterpret_cast<const uint8_t*>(uintptr_t(a)), size, true);
+                s_seenN = seen; parse(reinterpret_cast<const uint8_t*>(uintptr_t(a)), size, true); seen = s_seenN;
                 continue;
             }
-            case 0x61: if (have < 5) goto out; saw(p, op, p[1], 1, rd<uint32_t>(p + 1)); loadBp(rd<uint32_t>(p + 1)); p += 5; continue;
+            case 0x61: if (have < 5) goto out; saw(p); loadBp(rd<uint32_t>(p + 1)); p += 5; continue;
             default:
-                lost(start, p, end, list);
+                s_seenN = seen; lost(start, p, end, list);
                 if (s_unknown++ < 8) ps3_log("[gx] unknown command %02x %s, after %llu drawn\n", op, list ? "in a display list" : "in the stream", (unsigned long long)s_draws);
                 p++; continue;
         }
     }
 out:
+    s_seenN = seen;
     return size_t(p - start);
 }
 

@@ -157,6 +157,7 @@ void gx_state_draw_run(GXState *g, unsigned vat, u32 cmd_addr, u32 cmd_bytes,
 void gx_state_draw(GXState *g, GXPrimitive prim, unsigned vat,
                    u16 vertex_count, u32 data_addr, u32 vertex_size);
 
-GXState *gx_state(void);
+extern GXState g_gx_the_state;
+static inline GXState *gx_state(void) { return &g_gx_the_state; }   /* asked for with every command: no call */
 
 #endif /* DOLPHIN_CORE_GX_GX_STATE_H */

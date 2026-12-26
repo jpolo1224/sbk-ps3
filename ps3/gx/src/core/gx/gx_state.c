@@ -10,9 +10,11 @@
 
 #include <string.h>
 
-static GXState s_gx;
+GXState g_gx_the_state;
+#define s_gx g_gx_the_state
 
-GXState *gx_state(void) { return &s_gx; }
+/* The registers as they are, for the reader of commands: a write that changes nothing need not come here at all. */
+const u32 *const g_bp_registers = g_gx_the_state.bp.raw;
 
 /* ------------------------------------------------------------------ */
 /* XF                                                                   */
