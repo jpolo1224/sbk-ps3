@@ -469,7 +469,7 @@ void fast_reach(uint32_t rings, uint32_t slot, uint32_t next, uint32_t range, ui
     const VF one = constant(s_one); VF ago = vec_sub(one, one); VF mostF = vec_ctf(mostAt, 0), leastF = vec_ctf(leastAt, 0);
     for (int n = 0; n < 100; n++) {
         if (--i < 0) i = 639;
-        const VF v = load(ring + 12 * i); const VI more = vec_cmpgt(v, most), less = vec_cmpgt(least, v);
+        const VF v = load(ring + 12 * i); const VI more = (VI)vec_cmpgt(v, most), less = (VI)vec_cmpgt(least, v);
         most = choose(most, v, more); mostF = choose(mostF, ago, more); least = choose(least, v, less); leastF = choose(leastF, ago, less); ago = vec_add(ago, one);
     }
     float out[8] __attribute__((aligned(16))); int32_t of[8] __attribute__((aligned(16)));
