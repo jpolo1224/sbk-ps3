@@ -5335,6 +5335,7 @@ static void run_singly(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
 /* Finding out which memory a shape is made of means reading all its commands. For a whole level in one picture that took
  * 8 ms, so it is done for so many corners a picture; `seq` is from before the conversion, so nothing is missed by it. */
 #define KEPT_LOOKED_A_PICTURE 16384u
+#define KEPT_FEW 64u                        /* bytes */
 typedef struct {
     u32 cmd, bytes, sig;        /* cmd 0: free */
     u32 used, made, retry, seq;
@@ -5345,6 +5346,11 @@ typedef struct {
     u8  joints[2];              /* a shape alone whose corners follow two (g_xf_pair) */
     struct { u32 a, len; } r[KEPT_RANGES];
     u32 at[8], word[8];
+    /* Colours are few and some games write them anew each picture: they are compared themselves instead of by page. */
+    u32 few[KEPT_FEW / 4u];
+    u8  few_r;                  /* 1 + their place in r[], 0: none, or too many */
+    u32 live_off;
+    u8  live;                   /* they do change: converted once a picture, for all the places the shape stands in */
 } RunKept;
 static RunKept s_kept[KEPT_MAX];
 static u32 s_kept_frame, s_kept_verts;      /* converted to keep this picture  */
@@ -5401,17 +5407,24 @@ static RunKept *kept_find(u32 cmd, u32 bytes, u32 sig)
     return old;
 }
 
-static int kept_clean(RunKept *e)
+static int few_same(const RunKept *e)
+{
+    return !e->few_r || memcmp(e->few, mem_ptr(e->r[e->few_r - 1u].a), e->r[e->few_r - 1u].len) == 0;
+}
+/* 0: what it is made of has changed, 1: it has not, 2: its few colours alone have */
+static int kept_state(RunKept *e)
 {
     const u32 now = dirty_seq(), k = s_tex_frame & 7u;
     u32 i;
     if (e->at[k] && mem_read32(e->at[k]) != e->word[k]) return 0;
     if (e->seq == now) return 1;
     for (i = 0; i < e->nr; i++)
-        if (dirty_since(e->r[i].a, e->r[i].len, e->seq)) return 0;
+        if (i + 1u != e->few_r && dirty_since(e->r[i].a, e->r[i].len, e->seq)) return 0;
+    if (!few_same(e)) return 2;
     e->seq = now;
     return 1;
 }
+static int kept_clean(RunKept *e) { return kept_state(e) == 1; }
 
 static void kept_forget(void)
 {
@@ -5488,17 +5501,23 @@ static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
         }
         pos += 3u + n * vsize;
     }
-    e->nr = 0;
+    e->nr = 0; e->few_r = 0;
     e->r[e->nr].a = e->cmd; e->r[e->nr++].len = e->bytes;
     for (a = 0; a < na; a++) {
         const SpuVtxAttr *t = &j->attr[a];
         if (t->mode == SVM_DIRECT || t->kind == SVA_PNMTXIDX || t->kind == SVA_TEXMTXIDX || mn[a] > mx[a]) continue;
         e->r[e->nr].a = (u32)t->array_ea + mn[a] * t->stride;
         e->r[e->nr++].len = (mx[a] - mn[a] + 1u) * t->stride;
+        if (t->kind == SVA_COL0 && e->r[e->nr - 1u].len <= KEPT_FEW) e->few_r = e->nr;
+    }
+    if (e->few_r) {
+        const u32 a0 = e->r[e->few_r - 1u].a, l0 = e->r[e->few_r - 1u].len;
+        memcpy(e->few, mem_ptr(a0), l0);
+        if (dirty_since(a0, l0, e->seq)) e->few_r = 0;      /* perhaps not what was converted: the page says so again */
     }
     for (i = 0; i < 8u; i++) {
         const u32 k = i % e->nr, len = e->r[k].len;
-        e->at[i] = len < 8u ? 0u : (e->r[k].a + (len - 8u) / 8u * i + 3u) & ~3u;
+        e->at[i] = len < 8u || k + 1u == e->few_r ? 0u : (e->r[k].a + (len - 8u) / 8u * i + 3u) & ~3u;
         if (e->at[i]) e->word[i] = mem_read32(e->at[i]);
     }
 }
@@ -5516,6 +5535,46 @@ static void kept_begin(void)
  * dozen times: the same list each time behind another matrix, and what is converted does not depend on that. 0: it is
  * not kept, and goes the usual way. */
 u64 g_kept_single;
+/* A shape whose colours are new each picture. It lies in the passing room, for as long as the picture. */
+u64 g_kept_live_made, g_kept_live_again;
+static int kept_live(RunKept *e, const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 *io_off, u8 *joints)
+{
+    extern int spu_vtx_submit(const SpuVtxJob *j);
+    extern u8 *spu_vtx_reserve(u32 cnt, u32 *io_off);
+    const u32 now = dirty_seq();
+    const int here = e->made == s_tex_frame;
+    SpuVtxJob job;
+    u32 i, off;
+    u8 *dst;
+    if (joints) { joints[0] = e->joints[0]; joints[1] = e->joints[1]; }
+    if (e->seq != now) {
+        for (i = 0; i < e->nr; i++)
+            if (i + 1u != e->few_r && dirty_since(e->r[i].a, e->r[i].len, e->seq)) {        /* more than its colours */
+                g_kept_changed++;
+                e->live = e->ready = 0;
+                e->retry = s_tex_frame + (8u << (e->fails < 7u ? e->fails++ : 7u));
+                return 0;
+            }
+        e->seq = now;
+    }
+    if (here && few_same(e)) {
+        g_kept_live_again++;
+        *io_off = e->live_off;
+        return 1;
+    }
+    dst = spu_vtx_reserve(n, &off);
+    if (!dst) return 0;
+    memcpy(e->few, mem_ptr(e->r[e->few_r - 1u].a), e->r[e->few_r - 1u].len);
+    if (vtx_build_spu_job(&g->parser.cp, vat, data_addr, n, (u64)(uintptr_t)dst, &job) != 0) return 0;
+    if (joints) { job.flags |= SPU_JOB_PAIR; job.pair_first = e->joints[0]; }
+    e->made = s_tex_frame - 1u;
+    if (spu_vtx_submit(&job) != 0) return 0;
+    e->made = s_tex_frame;
+    e->live_off = off;
+    g_kept_live_made++;
+    *io_off = off;
+    return 1;
+}
 static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, u8 *joints)
 {
     extern int spu_vtx_submit(const SpuVtxJob *j);
@@ -5526,12 +5585,18 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
     kept_begin();
     e = kept_find(cmd, bytes, kept_sig(&g->parser.cp, vat));
     if (!e) return 0;
+    if (e->live) return kept_live(e, g, vat, data_addr, n, io_off, joints);
     if (e->ready && !e->nr && s_kept_looked < KEPT_LOOKED_A_PICTURE && vtx_build_spu_job(&g->parser.cp, vat, data_addr, 1, 0, &job) == 0) {
         s_kept_looked += n;
         kept_ranges(e, &job, vsize);
     }
     if (e->ready) {
-        if (e->nr && !kept_clean(e)) {
+        const int state = e->nr ? kept_state(e) : 1;
+        if (state == 2) {
+            e->live = 1; e->made = s_tex_frame - 1u;
+            return kept_live(e, g, vat, data_addr, n, io_off, joints);
+        }
+        if (!state) {
             g_kept_changed++;
             e->ready = 0;
             e->retry = s_tex_frame + (8u << (e->fails < 7u ? e->fails++ : 7u));
