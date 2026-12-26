@@ -26,8 +26,8 @@ int main(int c, char** v) {
     if (c < 3) return 1;
     const auto t = file(v[1]), m = file(v[2]); const double each = c > 3 ? atof(v[3]) : 0; const int most = c > 4 ? atoi(v[4]) : 30;
     map<u32, pair<u32, pair<u32, u32>>> block; vector<uint8_t> is_store;   // where a block begins: its place in our code, its length there and in the game's
-    vector<pair<u32, u32>> all; for (size_t i = 0; i + 8 <= m.size(); i += 8) all.push_back({be(&m[i]), be(&m[i + 4])});
-    for (size_t i = 0; i < all.size();) { size_t k = i + 1; while (k < all.size() && !(all[k].second & 1)) k++; const u32 from = all[i].second & ~1u, to = k < all.size() ? all[k].second & ~1u : from + 4; block[all[i].first] = {from, {to - from, u32(k - i)}}; i = k; }
+    vector<pair<u32, u32>> all; vector<u32> words; for (size_t i = 0; i + 12 <= m.size(); i += 12) all.push_back({be(&m[i]), be(&m[i + 4])}), words.push_back(be(&m[i + 8]));
+    for (size_t i = 0; i < all.size();) { size_t k = i + 1; while (k < all.size() && !(all[k].second & 1)) k++; const u32 from = all[i].second & ~1u, to = (all[k - 1].second & ~1u) + 4 * words[k - 1]; block[all[i].first] = {from, {to - from, u32(k - i)}}; i = k; }
     Cache I(32 << 10, 2), D(32 << 10, 4), L(512 << 10, 8); const u32 n = u32(t.size() / 4 - 1), at = be(&t[0]) / 4;
     map<u32, Of> by; map<u32, pair<u64, u64>> where; Of sum; u64 ran = 0, unknown = 0; map<u32, u64> calls; Of* cur = &sum; Of none; double warm = .25, clock = 0; map<pair<u32, u32>, u64> single; map<u32, double> asked; u64 asks = 0, fresh = 0, late = 0; double lateBy = 0; u32 block_ = 0, nth = 0;
     map<pair<u32, u32>, vector<int>> tried; if (const char* f = getenv("ASK")) if (FILE* a = fopen(f, "r")) { unsigned b, k; int by; while (fscanf(a, "%x %u %d", &b, &k, &by) == 3) tried[{b, k}].push_back(by); fclose(a); }   // block, which of its accesses, how far on

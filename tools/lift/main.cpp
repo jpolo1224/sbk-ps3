@@ -40,7 +40,7 @@ int main(int c, char** v) {
     for (auto& e : l.odd) { printf("%s:", e.first.c_str()); for (size_t i = 0; i < e.second.size() && i < 8; i++) printf(" %08X", e.second[i]); puts(""); }
     std::string o = std::string(v[2]) + "/code.bin"; FILE* f = fopen(o.c_str(), "wb"); for (uint32_t w : l.out) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
     f = fopen((std::string(v[2]) + "/module.bin").c_str(), "wb"); fwrite(&l.mem[game::MODULE - game::MEM1], 1, game::MODULE_END - game::MODULE, f); fclose(f);  // to read it with a disassembler
-    if (c > 5) { f = fopen(v[5], "wb"); for (auto& i : l.ins) { uint8_t b[8]; game::put32(b, i.at); game::put32(b + 4, i.host | (i.leader ? 1 : 0)); fwrite(b, 1, 8, f); } fclose(f); }  // where each instruction went, and whether a block begins there (tools/ppe.py)
+    if (c > 5) { f = fopen(v[5], "wb"); for (auto& i : l.ins) { uint8_t b[12]; game::put32(b, i.at); game::put32(b + 4, i.host | (i.leader ? 1 : 0)); game::put32(b + 8, i.n + (i.wide ? 2 : 0)); fwrite(b, 1, 12, f); } fclose(f); }  // where each instruction went, whether a block begins there, and how many it has become (tools/ppe.py)
     // tables.bin: counts, then the replaced functions, the trapped instructions, and where every place that can be jumped to went
     printf("hardware addresses kept in variables:"); for (uint32_t e : l.keeps) printf(" %08X", e); puts("");
     std::vector<uint32_t> t{uint32_t(hle.size()), uint32_t(l.traps.size()), 0};

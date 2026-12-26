@@ -29,6 +29,8 @@ bool Lift::load(const string& disc) {
     if (!game::load_dol(im, dol.data(), dol.size())) { fprintf(stderr, "%s\n", im.error); return false; }
     auto module = rd(disc + "/files/hbm_part.rso"), names = rd(disc + "/files/" + (const char*)&mem[game::MODULE_NAMES - game::MEM1]);
     if (!game::load_module(im, module.data(), module.size(), names.data(), names.size())) { fprintf(stderr, "%s\n", im.error); return false; }
+    // which pieces ran in recorded play: a bit for each instruction of main.dol's code, from tools/often.py
+    if (FILE* f = fopen(getenv("LIFT_OFTEN") ? getenv("LIFT_OFTEN") : "tools/lift/often.bin", "rb")) { uint32_t a = 0x80004000u; for (int c; (c = fgetc(f)) != EOF; a += 32) for (int b = 0; b < 8; b++) if (c >> b & 1) often.insert(a + 4 * b); fclose(f); }
     return true;
 }
 
@@ -39,6 +41,22 @@ static u32 clr(int a, int s) { return u32(30) << 26 | s << 21 | a << 16 | 0 << 1
 // A result compared with 0 as 32 bits. The forms that do it by themselves (rlwinm. extsw. extsb. srawi. ...) are among the
 // instructions a PS3 takes from its slow microcode, as are lha, lmw and stmw: what they do is written out below.
 static u32 test(int r) { return Df(11, 0, r, 0); }
+// Is r2 among the whole-number registers of one of our instructions? Shifts and constants lie where others name a register
+static bool names_r2(u32 w) {
+    const u32 h = w >> 26, d = w >> 21 & 31, a = w >> 16 & 31, b = w >> 11 & 31, x = w >> 1 & 1023;
+    if (h == 59 || h == 63 || h == 4 || h == 16 || h == 18 || h == 19) return false;
+    if (h >= 48 && h < 56) return a == 2;
+    if (h == 10 || h == 11) return a == 2;
+    if (h == 46 || h == 47) return true;
+    if (h == 30) return d == 2 || a == 2 || (b == 2 && (w >> 2 & 7) == 4);
+    if (h == 31) {
+        if (x == 339 || x == 467 || x == 371) return d == 2;
+        if (x == 824 || x == 826 || x == 827) return d == 2 || a == 2;
+        return d == 2 || a == 2 || b == 2;
+    }
+    if (h == 23) return d == 2 || a == 2 || b == 2;
+    return d == 2 || a == 2;    // the rest has a constant or a shift in b's place
+}
 static u32 extsw(int a, int s, int rc = 0) { return Xf(31, s, a, 0, 986, rc); }
 static u32 mr(int a, int s) { return Xf(31, s, a, s, 444); }
 static u32 ld(int d, int off) { return Df(58, d, 13, off); }
@@ -665,6 +683,8 @@ void Lift::run() {
                 case 663: plain = 52; break; case 695: plain = 52; up = true; break; case 727: plain = 54; break; case 759: plain = 54; up = true; break; }
             auto sum = [&] { if (i.a == 2 || i.b == 2) { uses2(2); if (i.a == i.b) bad("r2 twice"); } if (!i.a) E(clr(2, i.b)); else { E(Xf(31, 2, i.a, i.b, 266)); E(clr(2, 2)); } note("address of two registers"); };
             if (plain >= 0 && ((i.a && close(i.a)) || close(i.b))) { if (emit) hardware.insert(pc); trap("hardware register"); if (up) set(i.a, true, true); if (ldx && plain < 48) set(i.d, true, true); break; }
+            if (plain >= 0 && plain < 48 && ldx && !up && i.a && i.d != 0 && i.d != 2 && i.d != 13 && i.a != 2 && i.b != 2) {   // the register to be loaded holds the address: r2 may have the place in the fifo
+                E(Xf(31, i.d, i.a, i.b, 266)); E(clr(i.d, i.d)); note("address of two registers"); E(Df(plain == 42 ? 40 : plain, i.d, i.d, 0)); if (plain == 42) E(Xf(31, i.d, i.d, 0, 922)); set(i.d, true, plain < 42); break; }
             if (plain >= 0) { sum(); if (plain < 48 && i.d == 2) bad("r2 stored"); E(Df(plain == 42 ? 40 : plain, i.d, 2, 0)); if (plain == 42) E(Xf(31, i.d, i.d, 0, 922)); if (up) { E(mr(i.a, 2)); set(i.a, true, true); } if (ldx && plain < 48) set(i.d, true, plain < 42); if (ldx && plain == 48) single(i.d); break; }
             switch (i.x) {
             case 534: case 790: sum(); E(Xf(31, i.d, 0, 2, i.x)); set(i.d, true); break;
@@ -834,10 +854,9 @@ void Lift::run() {
             for (int q = 0; q < 2; q++) if (loaded[q].b >= 0) source[i.d + 32 * q] = loaded[q];
         }
         // the place in the graphics fifo goes back to memory before r2 is needed for something else, and before any jump
-        auto uses_r2 = [](u32 x) { D q(x); if (q.op == 59 || q.op == 63 || q.op == 4) return false; if (q.op >= 48 && q.op < 56) return q.a == 2; return q.d == 2 || q.a == 2 || q.b == 2 || q.op == 46 || q.op == 47; };
         const bool ends = k + 1 >= N || ins[k + 1].leader || ins[k + 1].at != ins[k].at + 4;
         auto commit = [&](bool front) { vector<Op> c; if (fifo_at) c.push_back({Df(14, 2, 2, fifo_at), 0, 0}); c.push_back({Df(36, 2, 13, ctx::FIFO), 0, 0}); buf.insert(front ? buf.begin() : buf.end(), c.begin(), c.end()); r2fifo = false; };
-        if (r2fifo && !fifo_now) { bool must = false; for (auto& o : buf) must |= o.kind || (o.w >> 26) == 19 || uses_r2(o.w); if (must) commit(true); }
+        if (r2fifo && !fifo_now) { bool must = false; for (auto& o : buf) must |= o.kind || (o.w >> 26) == 19 || names_r2(o.w); if (must) commit(true); }
         if (r2fifo && (ends || counting || traced || fifo_at > 30000)) commit(false);
         fifo_now = false;
         // second halves: those nobody needs any more are forgotten; before a jump's target the others go to memory
@@ -887,6 +906,45 @@ void Lift::run() {
         if ((i.op == 16 || i.op == 18 || (i.op == 19 && (i.x == 16 || i.x == 528))) && ins[k].w & 1) { s.clean &= KEEP; s.strict &= KEEP; s.known &= KEEP; s.near &= KEEP; if (target[k] >= 0) s.gknown &= ~sets[target[k]]; }
         ins[k].first = u32(ops.size()); ins[k].n = uint16_t(buf.size()); ops.insert(ops.end(), buf.begin(), buf.end());
     }
+    // ---- the place in the graphics fifo stays in r2 across the jumps inside a function: a load right behind the store of the
+    // same is 40 cycles of waiting for a PS3. Behind a call, a trap or an entrance from elsewhere nothing is known of r2.
+    if (!counting && !traced && !getenv("LIFT_FIFO_AS_IS")) {
+        constexpr u32 LOAD = 32u << 26 | 2u << 21 | 13u << 16, STORE = 36u << 26 | 2u << 21 | 13u << 16; const u32 slot = u32(ctx::FIFO) & 0xFFFF;
+        std::vector<std::vector<Op>> of(N); for (int k = 0; k < N; k++) of[k].assign(ops.begin() + ins[k].first, ops.begin() + ins[k].first + ins[k].n);
+        // what an instruction does to "r2 holds what the memory holds": 1 it does from here on, 0 no longer, -1 as before
+        auto does = [&](const Op& o) { const D q(o.w); const u32 h = o.w >> 26;
+            if (!o.kind && (o.w == (LOAD | slot) || o.w == (STORE | slot))) return 1;
+            if (o.kind) return o.w & 1 ? 0 : -1;
+            if (h == 16 || h == 18 || h == 3 || h == 2 || h == 17 || (h == 31 && (q.x == 4 || q.x == 68))) return 0;
+            if (h == 19) return (q.x == 16 || q.x == 528) && o.w & 1 ? 0 : -1;
+            if (h == 59 || h == 63 || h == 4) return -1;
+            if (h >= 48 && h < 56) return q.a == 2 && h & 1 ? 0 : -1;   // the odd ones move their address on
+            if ((h == 36 || h == 38 || h == 44 || (h == 62 && !(o.w & 3))) && q.d != 13) return q.a == 13 && u32(o.w & 0xFFFF) == slot ? 0 : -1;
+            return names_r2(o.w) ? 0 : -1; };
+        auto falls = [&](int k) { const D q(ins[k].w); if (k + 1 >= N || ins[k + 1].at != ins[k].at + 4) return false; if (q.op == 18) return bool(ins[k].w & 1); if ((q.op == 19 && (q.x == 16 || q.x == 528)) || q.op == 16) return (ins[k].w >> 21 & 20) != 20 || ins[k].w & 1; return true; };
+        auto jumps = [&](int k) { const u32 h = ins[k].w >> 26; return (h == 16 || h == 18) && !(ins[k].w & 1) ? target[k] : -1; };
+        auto closed = [&](int k) { return entry[k] || begins(k) || (ins[k].leader && !seen[k]) || hle.count(ins[k].at) || soft.count(ins[k].at) || waits.count(ins[k].at) || OWN.count(ins[k].at); };
+        std::multimap<int, int> into; for (int k = 0; k < N; k++) if (jumps(k) >= 0) into.insert({jumps(k), k});
+        auto before = [&](int k) { std::vector<int> v; if (k && falls(k - 1)) v.push_back(k - 1); for (auto e = into.lower_bound(k); e != into.end() && e->first == k; ++e) v.push_back(e->second); return v; };
+        std::vector<char> in, out; int gone = 0, ahead = 0;
+        auto flow = [&] { in.assign(N, 1); out.assign(N, 1); for (bool more = true; more;) { more = false; for (int k = 0; k < N; k++) {
+                char v = 1; if (closed(k)) v = 0; else if (!ins[k].leader) v = k && falls(k - 1) ? out[k - 1] : 0; else { const auto from = before(k); v = !from.empty(); for (int p : from) v &= out[p]; }
+                in[k] = v; for (auto& o : of[k]) { const int d = does(o); if (d >= 0) v = char(d); } if (v != out[k]) { out[k] = v; more = true; } } } };
+        flow();
+        for (int turn = 0; turn < 3; turn++) { int put = 0;
+            for (int k = 0; k < N; k++) if (ins[k].leader && !closed(k) && !in[k]) {
+                bool wants = false; for (int j = k; j < N && (j == k || (!ins[j].leader && falls(j - 1))); j++) { bool stop = false; for (auto& o : of[j]) if (does(o) >= 0 || o.kind) { wants = !o.kind && o.w == (LOAD | slot); stop = true; break; } if (stop) break; }
+                if (!wants) continue;
+                const auto from = before(k); bool round = false, can = true; std::vector<int> lack;
+                for (int p : from) if (out[p]) round |= p >= k; else { lack.push_back(p); if (jumps(p) == p || p >= k) can = false; for (auto& o : of[p]) can &= does(o) < 0; }
+                if (!round || !can) continue;
+                for (int p : lack) { size_t q = 0; while (q < of[p].size() && !of[p][q].kind && (of[p][q].w >> 26) != 19) q++; of[p].insert(of[p].begin() + q, Op{LOAD | slot, 0, 0}); put++; }
+            }
+            ahead += put; if (!put) break; flow(); }
+        for (int k = 0; k < N; k++) { char v = in[k]; std::vector<Op> keep; for (auto& o : of[k]) { if (v && !o.kind && o.w == (LOAD | slot)) { gone++; continue; } keep.push_back(o); const int d = does(o); if (d >= 0) v = char(d); } of[k] = std::move(keep); }
+        ops.clear(); for (int k = 0; k < N; k++) { ins[k].first = u32(ops.size()); ins[k].n = uint16_t(of[k].size()); ops.insert(ops.end(), of[k].begin(), of[k].end()); }
+        count["fifo place still known"] = gone; count["fifo place loaded before a loop"] = ahead;
+    }
     // ---- the order a PS3 likes (order.cpp), between two jumps. An instruction with a jump inside what became of it (into
     // ours, or a function written by hand) stays as it is.
     by.resize(ops.size()); for (int k = 0; k < N; k++) for (int q = 0; q < ins[k].n; q++) by[ins[k].first + q] = k;
@@ -901,16 +959,51 @@ void Lift::run() {
         end(); count["rows in another order"] = int(rows); count["instructions in another place"] = int(moved);
     }
     whole.assign(N, 1); { int most = -1; for (int k = 0; k < N; k++) { for (int q = 0; q < ins[k].n; q++) most = std::max(most, by[ins[k].first + q]); whole[k] = most <= k; } }
-    // ---- places; a conditional branch reaches 32 KB, the ones that no longer do become two
-    for (bool more = true; more;) {
-        more = false; u32 h = 0; for (auto& n : ins) { n.host = h; h += 4 * (n.n + (n.wide ? 2 : 0)); }
-        for (auto& n : ins) if (!n.wide) for (int q = 0; q < n.n; q++) { Op& o = ops[n.first + q]; if (o.kind == 2) { int d = int(ins[at(o.to)].host) - int(n.host + 4 * q); if (d > 32764 || d < -32768) n.wide = more = true; } }
+    // ---- places. A piece begins where something jumps to, or where it can. The pieces that ran in recorded play stand in a row,
+    // in the game's order, and the others behind all of them: a PS3 fetches 128 bytes at a time and keeps 32 KB, and half of
+    // what the game's functions consist of hardly ever runs. Where a piece went on into one that is elsewhere now, a jump
+    // follows it; a jump over such a piece is turned around, so that what usually happens needs none.
+    struct Piece { int from, to; bool hot; int link; bool turned; }; vector<Piece> pieces;
+    for (int k = 0; k < N; k++) { if (!k || ins[k].leader || ins[k].at != ins[k - 1].at + 4) pieces.push_back({k, k, often.count(ins[k].at) != 0, -1, false}); pieces.back().to = k + 1; }
+    vector<int> row; for (int hot = 1; hot >= 0; hot--) for (int p = 0; p < int(pieces.size()); p++) if (pieces[p].hot == bool(hot)) row.push_back(p);
+    for (size_t r = 0; r < row.size(); r++) {
+        const int p = row[r]; Piece& P = pieces[p]; const Ins& last = ins[P.to - 1]; if (P.to >= N || ins[P.to].at != last.at + 4 || (r + 1 < row.size() && row[r + 1] == p + 1)) continue;
+        Op* o = last.n ? &ops[last.first + last.n - 1] : nullptr; if (o && ((o->kind == 1 && !(o->w & 1)) || o->w == 0x4E800020 || o->w == 0x4E800420)) continue;
+        const u32 BO = o ? o->w >> 21 & 31 : 0; const bool turns = (BO & 0x14) == 4 || (BO & 0x14) == 0x10;      // on a condition alone, or on the counter alone
+        if (o && o->kind == 2 && !(o->w & 1) && turns && r + 1 < row.size() && at(o->to) == pieces[row[r + 1]].from) {
+            o->w ^= (BO & 0x14) == 4 ? 8u << 21 : 2u << 21; const bool said = (BO & 0x14) == 4 ? BO & 2 : BO & 8; if (said) o->w ^= 1u << 21; o->to = ins[P.to].at; P.turned = true; count["jump turned around"]++;
+        } else { P.link = P.to; count["jump to the piece that followed"]++; }
     }
-    for (auto& n : ins) for (int q = 0; q < n.n; q++) {
-        Op o = ops[n.first + q]; u32 here = u32(out.size()) * 4; from.resize(out.size() + (o.kind == 2 && n.wide ? 3 : 1), by[n.first + q]);
-        if (!o.kind) out.push_back(o.w);
-        else if (o.kind == 1) out.push_back(o.w | (ins[at(o.to)].host - here & 0x03FFFFFCu));
-        else if (!n.wide) out.push_back(o.w | (ins[at(o.to)].host - here & 0xFFFCu));
-        else { out.push_back((o.w & ~1u) | 8); out.push_back(0x48000008); out.push_back(0x48000000u | (o.w & 1) | (ins[at(o.to)].host - (here + 8) & 0x03FFFFFCu)); count["far branch"]++; }
+    // a conditional branch reaches 32 KB. Among the pieces in the row those that do not get there jump to a jump, which stand
+    // between them now and then; among the others the branch itself becomes two
+    vector<char> far(ops.size(), 0); vector<u32> stubAt(ops.size(), 0); vector<vector<int>> pool(row.size());       // behind which piece of the row there are jumps, and to where
+    for (bool more = true; more;) {
+        more = false; u32 h = 0, since = 0; vector<int> waiting; for (auto& v : pool) v.clear();
+        for (size_t r = 0; r < row.size(); r++) {
+            const Piece& P = pieces[row[r]]; const u32 begin = h; for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; n.host = h; h += 4 * (n.n + (n.wide ? 2 : 0)); if (P.hot) for (int q = 0; q < n.n; q++) if (far[n.first + q]) waiting.push_back(int(n.first) + q); }
+            if (P.link >= 0) h += 4;
+            since += h - begin; const bool goesOn = P.turned || (P.link < 0 && r + 1 < row.size() && row[r + 1] == row[r] + 1), lastHot = P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot);
+            if (!waiting.empty() && ((since > 12000 && !goesOn) || lastHot)) {
+                std::map<int, u32> to; for (int q : waiting) { const int t = at(ops[q].to); auto e = to.find(t); if (e == to.end()) { e = to.emplace(t, h).first; pool[r].push_back(t); h += 4; } stubAt[q] = e->second; }
+                waiting.clear(); since = 0;
+            }
+        }
+        for (auto& P : pieces) for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; if (!n.wide) for (int q = 0; q < n.n; q++) { Op& o = ops[n.first + q]; if (o.kind != 2) continue; const int here = int(n.host + 4 * q);
+            if (P.hot && far[n.first + q]) { if (int(stubAt[n.first + q]) - here > 32764) { far[n.first + q] = 0; n.wide = more = true; } continue; }
+            const int d = int(ins[at(o.to)].host) - here; if (d > 32764 || d < -32768) { more = true; if (P.hot && !n.wide) far[n.first + q] = 1; else n.wide = true; } } }
+    }
+    auto put = [&](u32 w, int k) { out.push_back(w); from.push_back(k); };
+    for (size_t r = 0; r < row.size(); r++) { const Piece& P = pieces[row[r]];
+        for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; if (n.host != out.size() * 4) bad("a place is not where it was thought");
+            for (int q = 0; q < n.n; q++) {
+                const Op& o = ops[n.first + q]; const u32 here = u32(out.size()) * 4; const int of = by[n.first + q];
+                if (!o.kind) put(o.w, of);
+                else if (o.kind == 1) put(o.w | (ins[at(o.to)].host - here & 0x03FFFFFCu), of);
+                else if (!n.wide) { put(o.w | ((far[n.first + q] ? stubAt[n.first + q] : ins[at(o.to)].host) - here & 0xFFFCu), of); if (far[n.first + q]) count["branch by way of a jump"]++; }
+                else { put((o.w & ~1u) | 8, of); put(0x48000008, of); put(0x48000000u | (o.w & 1) | (ins[at(o.to)].host - (here + 8) & 0x03FFFFFCu), of); count["far branch"]++; }
+            } }
+        if (P.link >= 0) put(0x48000000u | (ins[P.link].host - u32(out.size()) * 4 & 0x03FFFFFCu), P.to - 1);
+        for (int t : pool[r]) put(0x48000000u | (ins[t].host - u32(out.size()) * 4 & 0x03FFFFFCu), P.to - 1);
+        if (P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot)) count["bytes in the row of what runs"] = int(out.size()) * 4;
     }
 }

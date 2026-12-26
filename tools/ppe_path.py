@@ -6,7 +6,7 @@
 import os, sys, struct, collections, re
 HERE = os.path.dirname(os.path.abspath(__file__)); T, C, M = sys.argv[1:4]; N = int(sys.argv[4]) if len(sys.argv) > 4 else 30; MOST = float(sys.argv[5]) * 1e6 if len(sys.argv) > 5 else 1.5e6
 src = open(HERE + '/ppe.py').read(); exec(src[src.index('F, V, CR'):src.index('tot = ')])
-c = open(C, 'rb').read(); code = struct.unpack('>%dI' % (len(c) // 4), c); m = open(M, 'rb').read(); m = struct.unpack('>%dI' % (len(m) // 4), m); at, host = m[0::2], m[1::2]
+c = open(C, 'rb').read(); code = struct.unpack('>%dI' % (len(c) // 4), c); m = open(M, 'rb').read(); m = struct.unpack('>%dI' % (len(m) // 4), m); at, host, size_of = m[0::3], m[1::3], m[2::3]
 t = open(T, 'rb').read(); n = len(t) // 4 - 1; p = struct.unpack('>I', t[:4])[0] // 4; t = struct.unpack('>%dI' % n, t[4:4 + 4 * n]); t = t[p:] + t[:p]
 index = {a: k for k, a in enumerate(at)}; K = len(at); lead = [h & 1 for h in host]; host = [h // 4 for h in host]
 # functions of ours stand in for these (game::FAST, own.S): the game's own code behind them never runs
@@ -30,7 +30,7 @@ for x in t:
     while e < K and not lead[e] and at[e] == at[e - 1] + 4: e += 1
     begin = now; runs[at[k]] += 1
     for q in range(k, e):
-        end = host[q + 1] if q + 1 < K else len(code)
+        end = host[q] + size_of[q]
         for h in range(host[q], end):
             w = code[h]
             if D[h] is None: D[h] = dec(w)
