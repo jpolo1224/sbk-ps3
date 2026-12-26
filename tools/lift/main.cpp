@@ -52,5 +52,7 @@ int main(int c, char** v) {
     std::vector<uint32_t> slots(l.spr.size()); for (auto& e : l.spr) slots[e.second] = uint32_t(e.first);
     t.push_back(uint32_t(slots.size())); t.insert(t.end(), slots.begin(), slots.end());
     f = fopen((std::string(v[2]) + "/tables.bin").c_str(), "wb"); for (uint32_t w : t) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
+    // and which one each of ours stands for (tools/pipe.cpp)
+    f = fopen((std::string(v[2]) + "/from.bin").c_str(), "wb"); for (int k : l.from) { uint8_t b[4]; game::put32(b, uint32_t(k)); fwrite(b, 1, 4, f); } fclose(f);
     printf("tables: %zu replaced functions, %u places\n", hle.size(), n);
 }
