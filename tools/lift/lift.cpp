@@ -352,6 +352,7 @@ void Lift::run() {
         if (emit && !fast.empty()) {
             auto h = fast.find(pc); if (h != fast.end()) { E(Df(32, 2, 13, ctx::FAST)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800420); note("our small function"); }
             for (uint32_t a : game::CACHE) if (pc == a) { E(0x4E800020); note("cache routine"); }
+            if (pc == game::LENGTH) { for (u32 x : {0x78630020u, Df(48, 0, 3, 0), Df(48, 1, 3, 8), Df(48, 2, 3, 4), 0xEC000032u, 0xEC4200B2u, 0xEC21007Au, 0xEC21102Au, 0x4E800020u}) E(x); note("length"); }
             if (pc == game::ROOT) { E(63u << 26 | 1u << 21 | 1u << 11 | 22u << 1); E(0x4E800020); note("square root"); }
         }
         if (emit) { auto h = hle.find(pc); if (h != hle.end()) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function"); }

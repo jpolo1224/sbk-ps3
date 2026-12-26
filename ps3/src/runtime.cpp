@@ -113,6 +113,13 @@ void ps3_drain_fifo() {
 static inline bool counting() { return at(CTX + 0x600) != 0; }
 struct Cost { uint64_t ticks; uint32_t n; };
 static Cost s_ours[4096], s_traps[4096];
+extern "C" uint32_t __start_blkcnt[] __attribute__((weak)), __stop_blkcnt[] __attribute__((weak));   // tools/blocks.pl: how often each block of ours ran
+static void reportBlocks(double pictures, unsigned part) {
+    const size_t n = __stop_blkcnt - __start_blkcnt; if (!__start_blkcnt || !n) return;
+    char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/blocks-%u.bin", part % 40);
+    if (FILE* f = std::fopen(name, "wb")) { const float p = float(pictures); std::fwrite(&p, 4, 1, f); std::fwrite(__start_blkcnt, 4, n, f); std::fclose(f); }
+    std::memset(__start_blkcnt, 0, 4 * n);
+}
 void ps3_report_counts(double pictures) {
     if (!counting() || pictures <= 0) return;
     static uint32_t before[13]; double p[13]; for (int i = 0; i < 13; i++) { const uint32_t v = at(CTX + 0x600 + 4 * i); p[i] = double(v - before[i]) / pictures; before[i] = v; }
@@ -133,6 +140,7 @@ void ps3_report_counts(double pictures) {
     // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time
     static unsigned part; char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 40);
     if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(0x81890000u), 1, 0x68000, f); std::fclose(f); std::memset(ram(0x81890000u), 0, 0x68000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
+    reportBlocks(pictures, part - 1);
 }
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN, s_from;
 extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {
