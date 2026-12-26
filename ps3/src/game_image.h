@@ -32,7 +32,7 @@ constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0
 
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code
 // first (kernel.cpp: Waiting), where interrupts are taken.
-constexpr uint32_t WAITS[] = {0x80089490u, 0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};
+constexpr uint32_t WAITS[] = {0x803D04D0u, 0x80547164u, 0x805C7708u, 0x80089490u, 0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
 // The game's one module: the HOME menu and the movie player. The game puts it in a free piece of memory; here it has a place of
