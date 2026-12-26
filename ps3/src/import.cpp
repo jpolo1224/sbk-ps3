@@ -116,14 +116,15 @@ bool ask(const char* text, bool question) {
 struct Bar {
     bool open; int at = 0; uint64_t all, done = 0, last = 0;
     Bar(const char* text, uint64_t bytes) : all(bytes ? bytes : 1) {
+        open = false; if (!screen()) return;  // the first thing the player sees may be this
         show(); open = !msgDialogOpen2(msgType(MSG_DIALOG_MUTE_ON | MSG_DIALOG_SINGLE_PROGRESSBAR | MSG_DIALOG_DISABLE_CANCEL_ON), text, nullptr, nullptr, nullptr);
     }
     void add(uint64_t n) {
         done += n; const int percent = int(std::min<uint64_t>(done * 100 / all, 100));
         if (open && percent > at) { msgDialogProgressBarInc(MSG_PROGRESSBAR_INDEX0, percent - at); at = percent; }
-        if (ticks() - last > TICKS / 20) { show(); last = ticks(); }  // a picture waits for the screen: not one for each small file
+        if (screen() && ticks() - last > TICKS / 20) { show(); last = ticks(); }  // a picture waits for the screen: not one for each small file
     }
-    ~Bar() { if (open) msgDialogAbort(); settle(); }
+    ~Bar() { if (open) msgDialogAbort(); if (screen()) settle(); }
 };
 uint64_t room() {
     u64 all = 0, ours = 0;
@@ -182,7 +183,7 @@ Found look(const std::string& dir) {
     Wanted wanted; if (!whole(dir, &wanted)) return PARTLY;
     uint64_t bytes = 0; for (auto& w : wanted) bytes += uint64_t(std::max<int64_t>(sizeOf(dir + w.first), 0));
     std::vector<std::string> bad; char* piece = static_cast<char*>(memalign(128, PIECE));
-    if (piece && screen()) {
+    if (piece) {
         Bar bar("Checking the game's files. This is only done once.", bytes);
         for (auto& w : wanted) {
             Sum sum; FILE* f = fopen((dir + w.first).c_str(), "rb"); if (f) setvbuf(f, nullptr, _IONBF, 0);
