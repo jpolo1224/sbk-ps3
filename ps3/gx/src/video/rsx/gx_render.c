@@ -3950,6 +3950,7 @@ static u32 rsx_primitive(GXPrimitive p);
 typedef struct { u8 kind, mode, fmt, pick; u16 off, stride; const u8 *base; vector float scale; } SmallAttr;
 static struct { int valid, ok; u32 cp_gen; unsigned vat, n; SmallAttr a[SPU_VTX_MAX_ATTRS]; } s_small;
 u64 g_small_joined, g_small_begun, g_small_cut[6];
+struct { u32 at, n; } g_small_xf[24];      /* the matrix memory whose change ended a shared draw, for the log */
 
 static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
 {
@@ -4116,6 +4117,12 @@ static int batch_append(const GXState *g, GXPrimitive prim, unsigned vat,
         const int other = s_batch.carry ? s_batch.bp_rest != g_bp_rest_generation || !tev_carried_value(&g->bp, &carried) : s_batch.bp_gen != g_bp_generation;
         const int why = other ? 0 : s_batch.xf_rest != g_xf_rest_generation ? 1 : s_batch.cp_gen != g_cp_generation || s_batch.vat != vat ? 2
                       : n > SMALL_CORNERS ? 3 : s_batch.epoch != s_const_epoch || !batch_joinable(prim) ? 4 : -1;
+        if (why == 1) {
+            extern u32 g_xf_rest_last;
+            u32 k = 0;
+            while (k < 23u && g_small_xf[k].n && g_small_xf[k].at != g_xf_rest_last) k++;
+            g_small_xf[k].at = g_xf_rest_last; g_small_xf[k].n++;
+        }
         if (why >= 0) { g_small_cut[why]++; return 0; }
     } else
     if (s_batch.bp_gen != g_bp_generation || s_batch.xf_gen != g_xf_generation ||
