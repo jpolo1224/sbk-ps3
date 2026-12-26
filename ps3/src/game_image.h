@@ -30,6 +30,7 @@ constexpr uint32_t SOFT[] = {0x80541740u, 0x80541754u};
 // Places that our code enters: the idle loop, and the handlers for interrupts and the clock
 constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0u, 0x80544BE4u};
 
+constexpr uint32_t MISSIONS = 0x80674F30u, MISSION_COUNT = 116;   // ten bytes each: its number, its level, which of the level's, a limit, its movies
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code
 // first (kernel.cpp: Waiting), where interrupts are taken.
 constexpr uint32_t WAITS[] = {0x803D04D0u, 0x80547164u, 0x805C7708u, 0x80089490u, 0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};

@@ -32,6 +32,15 @@ void loadGame() {
     if (!game::load_dol(im, file.get(), n)) ps3_fatal("%s", im.error);
     ps3_fill_places(game::MEM1, game::IMAGE_END);
 }
+// debug/mission.txt: a new game begins with this one of the game's 116 missions, to try out levels without playing up to them
+void swapMission() {
+    FILE* f = fopen(PS3_USRDIR "/debug/mission.txt", "r"); if (!f) return;
+    unsigned n = 0; const int got = fscanf(f, "%u", &n); fclose(f);
+    if (got != 1 || !n || n >= game::MISSION_COUNT) return;
+    uint8_t first[10]; std::memcpy(first, ram(game::MISSIONS), 10);
+    std::memcpy(ram(game::MISSIONS), ram(game::MISSIONS + 10 * n), 10); std::memcpy(ram(game::MISSIONS + 10 * n), first, 10);
+    ps3_log("[ps3] a new game begins with mission %u, as asked\n", n);
+}
 // What a Wii leaves at the bottom of its memory for the game
 void lowMemory() {
     readTo("sys/boot.bin", ram(0x90000000u), 0x1000); std::memcpy(ram(0x80000000u), ram(0x90000000u), 32); std::memset(ram(0x90000000u), 0, 0x1000);
@@ -53,7 +62,7 @@ void* watch(void*) {
 void* run(void*) {
     ps3_start_runtime();
     if (!ps3_map_memory()) return nullptr;
-    loadGame(); ps3_start_shared_block(); lowMemory();
+    loadGame(); ps3_start_shared_block(); lowMemory(); swapMission();
     ps3_log("[ps3] the game is in memory\n");
     kernel_start(); hw_start(); ios_start(); gx::start();
     pthread_t w; pthread_create(&w, nullptr, watch, nullptr);
