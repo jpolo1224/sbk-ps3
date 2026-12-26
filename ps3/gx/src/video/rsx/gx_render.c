@@ -2800,7 +2800,7 @@ static void light_report_edge(void)
         LOG_INFO(LOG_CORE, "LIGHT end, %u materials", s_lr_n);
         for (i = 0; i < EFB_COPY_TARGETS && n < 24; i++) {
             const EfbCopyTarget *t = efb_copy_entry(i);
-            if (!t || !t->valid || t->width != 32 || t->height != 32 || t->fmt != 6 || s_efb_surf[i].serial <= s_lr_serial) continue;
+            if (!t || !t->valid || t->width < 32 || s_efb_surf[i].serial <= s_lr_serial) continue;
             LOG_INFO(LOG_CORE, "LIGHT copy %u = %08x fmt %u", i, (unsigned)t->addr, (unsigned)t->fmt);
             gx_render_dump_copy(i, light_say); n++;
         }
@@ -2818,7 +2818,8 @@ static void light_report(const GXState *g)
     for (i = 0; i < 4; i++) h = h * 31u + x[0x100Au + i];
     if (bp->genmode.num_indstages) h = h * 31u + g_gx_render.draws;     /* the light pictures: every one */
     for (i = 0; i < s_lr_n; i++) if (s_lr_seen[i] == h) return;
-    if (s_lr_n >= 160u) return;
+    if (s_lr_n >= sizeof s_lr_seen / sizeof s_lr_seen[0]) return;
+    if (!bp->genmode.num_indstages && s_lr_n >= 100u) return;
     s_lr_seen[s_lr_n++] = h;
     LOG_INFO(LOG_CORE, "LMAT %u ortho=%u vcd=%08x/%08x mtx=%08x/%08x nchan=%u c0=%08x a0=%08x c1=%08x a1=%08x amb=%08x,%08x mat=%08x,%08x blend=%06x alpha=%06x",
              s_lr_n, g->xf.projection_orthographic, g->parser.cp.vcd_lo, g->parser.cp.vcd_hi, x[0x1018], x[0x1019],
@@ -2843,11 +2844,11 @@ static void light_report(const GXState *g)
     }
     for (i = 0; i < g->xf.num_texgens && i < 8u; i++) {
         const u32 mi = x[i < 4u ? 0x1018 : 0x1019] >> (i < 4u ? 6u + 6u * i : 6u * (i - 4u)) & 0x3Fu;
-        const u32 *r = &x[(mi & 0x3Cu) * 4u];
-        f32 v[8];
-        for (k = 0; k < 8u; k++) { union { u32 u; f32 f; } c; c.u = r[k]; v[k] = c.f; }
-        LOG_INFO(LOG_CORE, "  texgen %u %08x post=%08x dual=%u row %u {%g %g %g %g} {%g %g %g %g}", i, x[0x1040 + i], x[0x1050 + i],
-                 x[0x1012] & 1u, (unsigned)mi, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        const u32 *r = &x[mi * 4u];
+        f32 v[12];
+        for (k = 0; k < 12u; k++) { union { u32 u; f32 f; } c; c.u = r[k]; v[k] = c.f; }
+        LOG_INFO(LOG_CORE, "  texgen %u %08x post=%08x dual=%u row %u {%g %g %g %g} {%g %g %g %g} {%g %g %g %g}", i, x[0x1040 + i], x[0x1050 + i],
+                 x[0x1012] & 1u, (unsigned)mi, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
     }
     for (i = 0; i < stages && i < 16u; i++) {
         const BPTevStage *s = &bp->tev[i];
@@ -2871,6 +2872,14 @@ static void light_report(const GXState *g)
     for (i = 0; i < 4u; i++)
         LOG_INFO(LOG_CORE, "  reg%u {%g %g %g %g} k%u {%g %g %g %g}", i, bp->tev_reg[i][0], bp->tev_reg[i][1], bp->tev_reg[i][2], bp->tev_reg[i][3],
                  i, bp->tev_konst[i][0], bp->tev_konst[i][1], bp->tev_konst[i][2], bp->tev_konst[i][3]);
+    for (i = 0; i < bp->genmode.num_indstages && i < 4u; i++) {
+        const BPTexture *t = &bp->tex[bp->ind_stage[i].map & 7u];
+        const EfbCopyTarget *ct = efb_copy_find(t->address, t->width, t->height, t->format);
+        LOG_INFO(LOG_CORE, "  wave %u map=%u coord=%u scale=%u,%u %08x %ux%u fmt=%u mode=%08x/%08x copy=%d fmt %u intensity %u: %08x %08x", i,
+                 (unsigned)bp->ind_stage[i].map, (unsigned)bp->ind_stage[i].coord, (unsigned)bp->ind_stage[i].scale_s, (unsigned)bp->ind_stage[i].scale_t,
+                 (unsigned)t->address, (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, t->mode0, t->mode1, ct ? (int)(ct - efb_copy_entry(0)) : -1,
+                 ct ? (unsigned)ct->copy_fmt : 0u, ct ? (unsigned)ct->intensity : 0u, mem_read32(t->address), mem_read32(t->address + t->width * t->height / 2u));
+    }
     if (bp->genmode.num_indstages)
         for (i = 0; i < 3u; i++)
             LOG_INFO(LOG_CORE, "  ind%u {%d %d %d} {%d %d %d} scale=%u map=%u", i, (int)bp->ind_mtx[i].m[0][0], (int)bp->ind_mtx[i].m[0][1],
