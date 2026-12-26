@@ -141,6 +141,6 @@ void kernel_status() {
     for (uint32_t t = at(THREADS), n = 0; inRam(t, 0x318) && n < 40; t = at(t + 0x2FC), n++) {
         const unsigned state = at<uint16_t>(t + 0x2C8);
         ps3_log("[os]  thread %08x%s %s, priority %u, stack %08x\n", unsigned(t), t == now ? " (running)" : "", state == 1 ? "ready" : state == 2 ? "running" : state == 4 ? "waiting" : state == 8 ? "ended" : "?", unsigned(at(t + 0x2D0)), unsigned(at(t + 4)));
-        if (t != now && state != 8) runtime_stack(at(t + 4), at(t + 0x198));
+        if (state != 8) runtime_stack(t == now ? at(CTX + 0x154) : at(t + 4), t == now ? 0 : at(t + 0x198));  // of the running one: as our code last saw it
     }
 }
