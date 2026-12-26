@@ -77,6 +77,7 @@ static uint32_t gamePlace(uint32_t h) {
     for (uint32_t i = 0; i < T.places; i++) { const uint32_t p = T.place[2 * i + 1]; if (p <= h && h - p < by) { by = h - p; best = T.place[2 * i]; } }
     return best;
 }
+void ps3_trace_begin();
 void ps3_start_runtime() {
     readTables();
     std::vector<const NativeFunction*> own; for (const NativeFunction* f = s_functions; f; f = f->next) own.push_back(f);
@@ -90,7 +91,7 @@ void ps3_start_runtime() {
 }
 void ps3_start_shared_block() {
     std::memset(ram(CTX), 0, 0xD00);
-    at(HLE) = entry(ps3_hle_entry); at(TRAP) = entry(ps3_trap_entry); at(FAST) = entry(ps3_fast_entry);
+    at(HLE) = entry(ps3_hle_entry); at(TRAP) = entry(ps3_trap_entry); at(FAST) = entry(ps3_fast_entry); ps3_trace_begin();
     at(FIFO) = uint32_t(uintptr_t(s_fifo)); at<float>(ONE) = 1.0f;
     static const float limit[8] = {255.0f, 0.0f, 65535.0f, 0.0f, 127.0f, -128.0f, 32767.0f, -32768.0f};
     for (int i = 0; i < 8; i++) at<float>(CTX + 0x160 + 4 * i) = limit[i];
@@ -142,12 +143,29 @@ void ps3_report_counts(double pictures) {
     if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(0x81890000u), 1, 0x68000, f); std::fclose(f); std::memset(ram(0x81890000u), 0, 0x68000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
     reportBlocks(pictures, part - 1);
 }
+// only in a program made with LIFT_TRACE: the ring of what the game's code runs and touches, 8 MB, begun if debug/trace.txt is there,
+// and written to debug/trace.bin when asked for (debug/trace-now.txt): first the place in the ring, then all of it
+extern "C" void* memalign(size_t, size_t);
+constexpr uint32_t RING = 8u << 20, RING_AT = CTX + 0x618;
+volatile bool ps3_trace_now = false;
+void ps3_trace_begin() {
+    FILE* f = std::fopen(PS3_USRDIR "/debug/trace.txt", "r"); if (!f) return; std::fclose(f);
+    void* const m = memalign(2 * RING, RING); if (!m) { ps3_log("[trace] no memory\n"); return; }
+    std::memset(m, 0, RING); at(RING_AT) = uint32_t(uintptr_t(m)); ps3_log("[trace] begins at %p\n", m);
+}
+static void traceCall(uint32_t i) {
+    uint32_t p = at(RING_AT); if (!p) return;
+    at(p) = 0x7F000000u | i; at(RING_AT) = (p + 4) & ~RING;
+    if (!ps3_trace_now) return;
+    ps3_trace_now = false; p = at(RING_AT) & (RING - 1);
+    if (FILE* f = std::fopen(PS3_USRDIR "/debug/trace.bin", "wb")) { std::fwrite(&p, 4, 1, f); std::fwrite(reinterpret_cast<void*>(uintptr_t(at(RING_AT) - p)), 1, RING, f); std::fclose(f); ps3_log("[trace] written\n"); }
+}
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN, s_from;
 extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {
     ps3_drain_fifo();
     if (i == 0x7FFF) { kernel_returned(*c); c->pc = host_place(c->pc); if (inRam(c->lr, 4)) c->lr = host_place(c->lr); return 1; }  // glue.S: ps3_returned
     if (i >= T.hles || !s_hle[i]) ps3_fatal("the game called %08x, which has no function here", unsigned(i < T.hles ? T.hle[i] : i));
-    s_last[s_lastN++ & 15] = i; s_from = c->lr;
+    s_last[s_lastN++ & 15] = i; s_from = c->lr; traceCall(i);
     if (i < 4096 && !(s_seen[i / 32] >> (i % 32) & 1)) { s_seen[i / 32] |= 1u << (i % 32); ps3_log("[call] %08x %s (from %08x)\n", unsigned(T.hle[i]), s_hle[i]->name, unsigned(gamePlace(c->lr))); }
     c->pc = T.hle[i];
     if (counting()) {

@@ -2833,7 +2833,7 @@ static void pixel_report_edge(void)
         first = gcmGetReportDataAddress(0)->timer; last = gcmGetReportDataAddress(s_px_n)->timer;
         memset(sum, 0, sizeof sum);
         for (i = 0; i < s_px_n; i++) {
-            const u32 a = gcmGetReportDataAddress(i)->value, b = gcmGetReportDataAddress(i + 1)->value;
+            const u32 a = gcmGetReportDataAddress(i)->value, b_ = gcmGetReportDataAddress(i + 1)->value, b = b_ < a ? a : b_;
             const u64 t = gcmGetReportDataAddress(i + 1)->timer - gcmGetReportDataAddress(i)->timer;
             for (k = 0; k < n && !(sum[k].serial == s_px[i].serial && sum[k].blend == s_px[i].blend); k++) { }
             if (k == 256) continue;

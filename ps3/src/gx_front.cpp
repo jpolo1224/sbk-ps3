@@ -347,6 +347,7 @@ out:
     return size_t(p - start);
 }
 
+extern volatile bool ps3_trace_now;  // runtime.cpp
 volatile bool s_menu = false; uint32_t s_menuFlips; extern "C" uint32_t rsx_flips_shown(void);
 void systemEvent(u64 status, u64, void*) {
     if (status == SYSUTIL_EXIT_GAME) ps3_quit("by the player");
@@ -407,6 +408,7 @@ void housekeeping() {
     s_slow = {}; s_over20 = s_over30 = 0;
     if (!std::remove("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/light.txt")) g_light_report = 1;
     if (!std::remove(PS3_USRDIR "/debug/sound.txt")) g_sound_record = true;
+    if (!std::remove(PS3_USRDIR "/debug/trace-now.txt")) ps3_trace_now = true;
     if (!std::remove(PS3_USRDIR "/debug/pixels.txt")) g_pixel_report = 1;
     static unsigned reports;
     if (reports++ < 6 || reports % 30 == 0) { mkw_renderer_stats(text, sizeof text); ps3_log("%s\n", text); }

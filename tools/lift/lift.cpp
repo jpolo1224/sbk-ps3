@@ -244,6 +244,9 @@ void Lift::run() {
     // ---- second halves held in floats that nobody needs at the time, instead of in memory: a PS3 waits long for
     // something that was only just written. Only within a run of instructions without a jump.
     const bool counting = getenv("LIFT_COUNT") != nullptr;
+    const bool odd_floats = getenv("LIFT_FLOATS") != nullptr, traced = getenv("LIFT_TRACE") != nullptr;
+    // LIFT_TRACE names a file with a byte for every 64 bytes of code: whether it ever ran (from the counts); the rest stays small
+    static const std::string ran = [] { std::string b; if (const char* n = getenv("LIFT_TRACE")) if (FILE* f = fopen(n, "rb")) { b.resize(1 << 20); b.resize(fread(&b[0], 1, b.size(), f)); fclose(f); } return b; }();
     int half[32]; u32 dirty = 0, busy = 0; fill(half, half + 32, -1);
     bool r2fifo = false, fifo_now = false; int fifo_at = 0;  // r2 holds the place in the graphics fifo, this much behind
 
@@ -654,20 +657,47 @@ void Lift::run() {
         const bool ends = k + 1 >= N || ins[k + 1].leader || ins[k + 1].at != ins[k].at + 4;
         auto commit = [&](bool front) { vector<Op> c; if (fifo_at) c.push_back({Df(14, 2, 2, fifo_at), 0, 0}); c.push_back({Df(36, 2, 13, ctx::FIFO), 0, 0}); buf.insert(front ? buf.begin() : buf.end(), c.begin(), c.end()); r2fifo = false; };
         if (r2fifo && !fifo_now) { bool must = false; for (auto& o : buf) must |= o.kind || (o.w >> 26) == 19 || uses_r2(o.w); if (must) commit(true); }
-        if (r2fifo && (ends || counting || fifo_at > 30000)) commit(false);
+        if (r2fifo && (ends || counting || traced || fifo_at > 30000)) commit(false);
         fifo_now = false;
         // second halves: those nobody needs any more are forgotten; before a jump's target the others go to memory
         { const u32 h = u32(fout[k] >> 32); for (int r = 0; r < 32; r++) if (half[r] >= 0) { if (!(h >> r & 1)) { half[r] = -1; dirty &= ~(1u << r); } else if (ends) { if (dirty >> r & 1) { buf.push_back({stfd(half[r], ctx::PS1 + 8 * r), 0, 0}); count["second half to memory"]++; } half[r] = -1; dirty &= ~(1u << r); } } }
+        // LIFT_TRACE: every piece of code begun and every address read or written goes into a ring in memory (ps3/src/runtime.cpp
+        // keeps it and writes it to a file), for tools/cache.cpp: what a PS3's caches would make of it. One word each; code has no top bit
+        if (const u32 part = (ins[k].at - 0x80004000u) >> 6; traced && part < ran.size() && ran[part] && !waits.count(ins[k].at)) {
+            auto made = std::move(buf); buf.clear(); const u32 w = ins[k].w; const int A = ctx::BASE + 0x608, B = ctx::BASE + 0x610, P = ctx::BASE + 0x618;
+            auto say = [&](vector<u32> how) {   // how: what puts the word into r3
+                buf.push_back({Df(62, 3, 13, A), 0, 0}); for (u32 x : how) buf.push_back({x, 0, 0});
+                buf.push_back({Df(62, 4, 13, B), 0, 0});
+                for (u32 x : {Df(32, 4, 13, P), Df(36, 3, 4, 0), Df(14, 4, 4, 4), 21u << 26 | 4u << 21 | 4u << 16 | 0u << 11 | 9u << 6 | 7u << 1, Df(36, 4, 13, P), Df(58, 4, 13, B), Df(58, 3, 13, A)}) buf.push_back({x, 0, 0}); };
+            if (ins[k].leader) say({Df(15, 3, 0, int16_t((ins[k].at & 0x7FFFFFFF) >> 16)), Df(24, 3, 3, ins[k].at & 0xFFFF)});
+            const bool pair = i.op == 56 || i.op == 57 || i.op == 60 || i.op == 61, by_two = i.op == 31 && ((i.x & 31) == 23 || i.x == 1014);
+            if (((i.op >= 32 && i.op < 56) || pair) && i.a && i.a != 2 && i.a != 13 && !made.empty()) say({Df(14, 3, i.a, pair ? int(w << 20) >> 20 : int16_t(w))});
+            else if (by_two && !made.empty()) say({i.a ? 31u << 26 | 3u << 21 | u32(i.a) << 16 | u32(i.b) << 11 | 266u << 1 : Df(14, 3, i.b, 0)});
+            buf.insert(buf.end(), made.begin(), made.end());
+        }
         if (counting && !waits.count(ins[k].at)) {  // ours counts on what a waiting loop begins with (WAIT_SKIP)
             auto made = std::move(buf); buf.clear();
             if (ins[k].leader) {
                 int n = 1; while (k + n < N && !ins[k + n].leader && n < 4000) n++;
                 add(0, n);
                 // and where: one number for every 64 bytes of the game's code (ps3/src/runtime.cpp writes them to a file)
-                if (ins[k].at < 0x80663000u) {
+                if (ins[k].at < 0x80663000u && !odd_floats) {
                     const u32 to = 0x81890000u + ((ins[k].at - 0x80004000u) >> 6) * 4; const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
                     buf.push_back({Df(62, 3, 13, keep), 0, 0}); buf.push_back({Df(14, 3, 0, 0), 0, 0}); buf.push_back({Df(25, 3, 3, hi), 0, 0});
                     buf.push_back({Df(32, 2, 3, lo), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 3, lo), 0, 0}); buf.push_back({Df(58, 3, 13, keep), 0, 0});
+                }
+            }
+            // LIFT_FLOATS=1 as well: which code reads or writes a float at an address that is no multiple of 4. A real PS3 stops there, an
+            // emulator does not. The numbers are then marks: byte 1 to 3 of each says how far off it was
+            if (odd_floats && ins[k].at < 0x80663000u && !made.empty()) {
+                const u32 w = ins[k].w; const bool pair = (i.op == 56 || i.op == 57 || i.op == 60 || i.op == 61) && !(w >> 12 & 7);
+                const bool plain = i.op >= 48 && i.op < 56, by_two = i.op == 31 && (i.x == 535 || i.x == 567 || i.x == 599 || i.x == 631 || i.x == 663 || i.x == 695 || i.x == 727 || i.x == 759);
+                if ((by_two || ((plain || pair) && i.a > 2 && i.a != 13))) {
+                    const u32 to = 0x81890000u + ((ins[k].at - 0x80004000u) >> 6) * 4 - 0x80809400u; const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
+                    buf.push_back({Df(62, 3, 13, keep), 0, 0});
+                    if (by_two) buf.push_back({i.a ? 31u << 26 | 3u << 21 | u32(i.a) << 16 | u32(i.b) << 11 | 266u << 1 : Df(14, 3, i.b, 0), 0, 0});
+                    else buf.push_back({Df(14, 3, i.a, pair ? int(w << 20) >> 20 : int16_t(w)), 0, 0});
+                    for (u32 x : {0x786307A0u, Df(15, 2, 13, hi), Df(14, 2, 2, lo), 31u << 26 | 3u << 21 | 2u << 16 | 3u << 11 | 215u << 1, Df(58, 3, 13, keep)}) buf.push_back({x, 0, 0});
                 }
             }
             for (int q = 1; q < int(sizeof kinds / sizeof *kinds); q++) { auto a = count.find(kinds[q]); auto b = before.find(kinds[q]); int n = (a == count.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second); if (n > 0) add(q, n); }
