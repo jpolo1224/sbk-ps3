@@ -651,7 +651,16 @@ void Lift::run() {
         { const u32 h = u32(fout[k] >> 32); for (int r = 0; r < 32; r++) if (half[r] >= 0) { if (!(h >> r & 1)) { half[r] = -1; dirty &= ~(1u << r); } else if (ends) { if (dirty >> r & 1) { buf.push_back({stfd(half[r], ctx::PS1 + 8 * r), 0, 0}); count["second half to memory"]++; } half[r] = -1; dirty &= ~(1u << r); } } }
         if (counting) {
             auto made = std::move(buf); buf.clear();
-            if (ins[k].leader) { int n = 1; while (k + n < N && !ins[k + n].leader && n < 4000) n++; add(0, n); }
+            if (ins[k].leader) {
+                int n = 1; while (k + n < N && !ins[k + n].leader && n < 4000) n++;
+                add(0, n);
+                // and where: one number for every 64 bytes of the game's code (ps3/src/runtime.cpp writes them to a file)
+                if (ins[k].at < 0x80663000u) {
+                    const u32 to = 0x81890000u + ((ins[k].at - 0x80004000u) >> 6) * 4; const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
+                    buf.push_back({Df(62, 3, 13, keep), 0, 0}); buf.push_back({Df(14, 3, 0, 0), 0, 0}); buf.push_back({Df(25, 3, 3, hi), 0, 0});
+                    buf.push_back({Df(32, 2, 3, lo), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 3, lo), 0, 0}); buf.push_back({Df(58, 3, 13, keep), 0, 0});
+                }
+            }
             for (int q = 1; q < int(sizeof kinds / sizeof *kinds); q++) { auto a = count.find(kinds[q]); auto b = before.find(kinds[q]); int n = (a == count.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second); if (n > 0) add(q, n); }
             buf.insert(buf.end(), made.begin(), made.end());
         }

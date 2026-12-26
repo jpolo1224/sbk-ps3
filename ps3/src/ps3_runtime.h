@@ -36,6 +36,7 @@ bool ps3_map_memory();
 void ps3_start_runtime();
 void ps3_start_shared_block();
 void ps3_fill_places(uint32_t from, uint32_t to);
+void ps3_report_counts(double pictures);
 void ps3_drain_fifo();
 const char* ps3_seconds();
 

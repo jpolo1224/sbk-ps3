@@ -384,6 +384,7 @@ void housekeeping() {
         std::memcpy(kept, k, sizeof kept);
         std::memcpy(was, now, sizeof was); n0 = frames;
     }
+    { static uint64_t n0; if (n0) ps3_report_counts(double(frames - n0)); n0 = frames; }
     {
         static uint64_t idle, time; const uint64_t i = kernel_idle(); static uint64_t sounds; const uint64_t f = dsp_frames();
         if (time) ps3_log("[gx] the game's side: %.0f%% of the time at work, %.1f blocks of sound a second, %u lost so far\n", 100.0 - 100.0 * double(i - idle) / double(t - time), double(f - sounds) * 79800000.0 / double(t - time), unsigned(hw_blocks_lost()));
