@@ -547,7 +547,7 @@ static TexEntry *texcache_get(const BPTexture *t, const BPState *bp)
                 return NULL;
             /* An image the game never minifies has no use for a chain, and a
              * strip of values must be read exactly: both stay in plain order. */
-            const int chain = t->width > 4 && t->height > 4 && ((t->mode0 >> 5) & 3u) != 0 &&
+            const int chain = t->width > 4 && t->height > 4 && ((t->mode0 >> 5) & 3u) != 0 && ((t->mode1 >> 8) & 0xFFu) != 0 &&
                 !rows_find(t->address, t->width, t->height, t->format) &&
                 (t->width & (t->width - 1)) == 0 &&
                 (t->height & (t->height - 1)) == 0 &&
@@ -1438,8 +1438,13 @@ static void tex_bind_remember(unsigned unit, const gcmTexture *gt, u8 mips, cons
 static void tex_apply_sampler(gcmContextData *c, unsigned unit,
                               const BPTexture *t, unsigned mips)
 {
-    rsxTextureControl(c, (u8)unit, GCM_TRUE, 0 << 8,
-                      (mips ? mips : 12u) << 8, 0);
+    /* mode1: the smallest and the largest level the game allows, in sixteenths. A glow with a largest level of 0 has no smaller
+     * ones: their average showed as a bright line where its square ends. */
+    const u32 last = (mips ? mips : 12u) << 8;
+    u32 lod0 = (t->mode1 & 0xFFu) << 4, lod1 = ((t->mode1 >> 8) & 0xFFu) << 4;
+    if (lod1 > last) lod1 = last;
+    if (lod0 > lod1) lod0 = lod1;
+    rsxTextureControl(c, (u8)unit, GCM_TRUE, (u16)lod0, (u16)lod1, 0);
     /* GX's filter fields, rather than linear unconditionally. A title that
      * asks for point sampling is usually asking because the art depends on it
      * -- a pixel-aligned UI element or a palette strip read as a lookup -- and
@@ -1466,7 +1471,11 @@ u64 g_draw_frame_base;
             if (g_tex_force_trilinear && mips > 1)
                 minf = GCM_TEXTURE_LINEAR_MIPMAP_LINEAR;
         }
-        rsxTextureFilter(c, (u8)unit, 0, minf,
+        /* The game shifts the choice of the level, in 1/32 (mostly sharper by one or two). Our picture is twice as fine as the
+         * Wii's, which is one level by itself: the rest is what is left to do, and the texels are those of the Wii. */
+        int shift = (int)(s8)((t->mode0 >> 9) & 0xFFu) * 8;     /* in 1/256 */
+        if (shift < 0) shift = shift < -256 ? shift + 256 : 0;
+        rsxTextureFilter(c, (u8)unit, (u16)(shift & 0x1FFF), minf,
                          ((t->mode0 >> 4) & 1u) ? GCM_TEXTURE_LINEAR
                                                 : GCM_TEXTURE_NEAREST,
                          GCM_TEXTURE_CONVOLUTION_QUINCUNX);
