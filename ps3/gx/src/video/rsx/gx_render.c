@@ -2808,6 +2808,7 @@ static void pixel_mark(const RsxFragProgram *fp, const BPState *bp)
 {
     gcmContextData *c = rsx_context();
     if (s_px_n >= PX_MOST) return;
+    rsxSetZCullEnable(c, GCM_TRUE, GCM_FALSE);      /* an emulator counts only while this unit is on; no region is bound */
     if (s_px_n && s_px[s_px_n - 1].serial == fp->serial && s_px[s_px_n - 1].blend == bp->blend.blend_enable &&
         s_px[s_px_n - 1].ztest == bp->zmode.enable) { s_px[s_px_n - 1].shapes++; return; }
     if (s_px_n) rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, s_px_n);
@@ -2827,7 +2828,7 @@ static void pixel_report_edge(void)
         static struct { u32 serial; u16 words, regs; u8 maps, blend, atest; u32 shapes; u64 pixels, ns; } sum[256];
         unsigned i, k, n = 0; u64 pixels = 0, work = 0, first, last;
         gcmContextData *c = rsx_context();
-        rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, s_px_n); rsxSetZPixelCountEnable(c, GCM_FALSE);
+        rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, s_px_n); rsxSetZPixelCountEnable(c, GCM_FALSE); rsxSetZCullEnable(c, GCM_FALSE, GCM_FALSE);
         rsx_wait_idle();
         first = gcmGetReportDataAddress(0)->timer; last = gcmGetReportDataAddress(s_px_n)->timer;
         memset(sum, 0, sizeof sum);

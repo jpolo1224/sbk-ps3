@@ -474,10 +474,3 @@ uint32_t causes() {
 }
 }
 
-// The game empties the processor's cache after it writes something the graphics chip will read. There is nothing to empty
-// here, but it says which memory has changed.
-static bool changed(CpuContext& c) { if (c.gpr[4]) dirty_mark(c.gpr[3], c.gpr[4]); return false; }
-GAME_FUNCTION(0x8053D410, DCFlushRange) { return changed(c); }
-GAME_FUNCTION(0x8053D440, DCStoreRange) { return changed(c); }
-GAME_FUNCTION(0x8053D470, DCFlushRangeNoSync) { return changed(c); }
-GAME_FUNCTION(0x8053D49C, DCStoreRangeNoSync) { return changed(c); }

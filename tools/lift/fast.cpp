@@ -13,7 +13,7 @@ static void vec_st(VU v, int o, u32* p) { memcpy((char*)p + o, &v, 16); } static
 static VI vec_ld(int o, const int32_t* p) { VI v; memcpy(&v, (const char*)p + o, 16); return v; } static VF vec_ld(int o, const float* p) { VF v; memcpy(&v, (const char*)p + o, 16); return v; }
 static VF vec_ctf(VI v, int) { VF r; for (int i = 0; i < 4; i++) r[i] = float(v[i]); return r; }
 static VI vec_cts(VF v, int) { VI r; for (int i = 0; i < 4; i++) r[i] = v[i] != v[i] ? 0 : v[i] >= 2147483648.0f ? 0x7FFFFFFF : v[i] <= -2147483648.0f ? int(0x80000000) : int(v[i]); return r; }
-#define FAST_VEC
+extern "C" void dirty_mark(u32, u32) {}
 #include "../../out/lift/fast_host.inc"
 namespace second {   // the ones with matrices see memory in a PS3's order of bytes
 #include "vmx_host.h"

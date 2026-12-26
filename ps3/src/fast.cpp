@@ -8,6 +8,7 @@
 #endif
 #include <cstdint>
 #include <cstring>
+extern "C" void dirty_mark(uint32_t, uint32_t);   // ps3/gx/src: what of the game's memory is new
 
 namespace {
 using W = uint32_t __attribute__((may_alias));
@@ -56,6 +57,10 @@ uint32_t unpack(uint32_t from, uint32_t to, uint32_t) {
         while (n--) *d++ = *p++;
     }
 }
+
+// The game empties the processor's cache after it writes something the graphics chip will read. There is nothing to empty
+// here, but it says which memory has changed.
+uint32_t changed(uint32_t at, uint32_t n, uint32_t) { if (n) dirty_mark(at, n); return at; }
 
 // The echo of the game's sound: 96 values for each of three sides, through two combs and two all-pass filters. The same sums
 // in the same order; only the way from whole numbers to floats and back goes through the vector unit, 96 at a time.
@@ -145,4 +150,4 @@ uint32_t echo(uint32_t sides, uint32_t state, uint32_t) {
 }
 
 uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_turn(uint32_t, uint32_t, uint32_t), fast_skin(uint32_t, uint32_t, uint32_t, uint32_t);   // fast_math.cpp
-extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)unpack, (void*)echo, (void*)zero, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_skin};
+extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)unpack, (void*)echo, (void*)zero, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_skin, (void*)changed, (void*)changed, (void*)changed, (void*)changed};
