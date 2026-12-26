@@ -3942,6 +3942,7 @@ static u16 *batch_indices(GXPrimitive p, u32 first, u32 n, u16 *o)
 }
 
 static u32 rsx_primitive(GXPrimitive p);
+#define GAME_MEMORY_END 0x94000000u                 /* behind it lies the ring the game writes its commands to */
 #ifdef __PS3__
 static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off);
 #endif
@@ -3958,6 +3959,7 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
 typedef struct { u8 kind, mode, fmt, pick; u16 off, stride; const u8 *base; vector float scale; } SmallAttr;
 static struct { int valid, ok; u32 cp_gen; unsigned vat, n; SmallAttr a[SPU_VTX_MAX_ATTRS]; } s_small;
 u64 g_small_joined, g_small_begun, g_small_cut[6];
+u64 g_small_no[2][5];                      /* small shapes that go to an SPU after all, out of a list and out of the ring: what they are, their joints, texture places from corners, from directions, format */
 struct { u32 at, n; } g_small_xf[24];      /* the matrix memory whose change ended a shared draw, for the log */
 
 static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
@@ -4758,6 +4760,15 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
                 goto decode_done;
             }
         }
+        if (vertex_count <= SMALL_CORNERS) {                /* why it goes alone, for the log */
+            const XFProgramInfo *info = sh->xinfo;
+            unsigned why = !batch_joinable(prim) ? 0 : info->uses_posmtx ? 1 : 4, k9;
+            for (k9 = 0; why == 4 && k9 < info->texgens && k9 < GX_NUM_TEXCOORD; k9++) {
+                const u32 row = g->xf.mem[0x1040 + k9] >> 7 & 0x1Fu;
+                if (row <= 1u) why = 2u + row;
+            }
+            g_small_no[data_addr >= GAME_MEMORY_END][why]++;
+        }
         if (g_tev_carry || g_xf_mat_carry) return;        /* no memory for four corners: there is none for anything */
         if (!has_pnmtxidx && spu_vtx_active() && kept_single(g, vat, data_addr, vertex_count, vertex_size, &spu_draw_io_off)) {
             u32 mp = data_addr;
@@ -5463,7 +5474,6 @@ static void kept_begin(void)
 /* One shape alone, out of a list in the game's memory. Many of these are parts of an object that stands in the level a
  * dozen times: the same list each time behind another matrix, and what is converted does not depend on that. 0: it is
  * not kept, and goes the usual way. */
-#define GAME_MEMORY_END 0x94000000u                 /* behind it lies the ring the game writes its commands to */
 u64 g_kept_single;
 static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off)
 {
