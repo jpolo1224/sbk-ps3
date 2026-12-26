@@ -41,3 +41,9 @@ inline Hs vec_unpackl(Hc a) { Hs r; for (int i = 0; i < 8; i++) r.set(i, a.get(8
 template <class S> S clampTo(int v, int lo, int hi) { return S(v < lo ? lo : v > hi ? hi : v); }
 inline Hs vec_packs(Hi a, Hi c) { Hs r; for (int i = 0; i < 4; i++) { r.set(i, clampTo<int16_t>(a.get(i), -32768, 32767)); r.set(4 + i, clampTo<int16_t>(c.get(i), -32768, 32767)); } return r; }
 inline Hc vec_packs(Hs a, Hs c) { Hc r; for (int i = 0; i < 8; i++) { r.set(i, clampTo<int8_t>(a.get(i), -128, 127)); r.set(8 + i, clampTo<int8_t>(c.get(i), -128, 127)); } return r; }
+template <class F> Hf each(Hf a, F f) { Hf r; for (int i = 0; i < 4; i++) r.set(i, f(a.get(i))); return r; }
+inline Hf vec_trunc(Hf a) { return each(a, [](float x) { return truncf(x); }); } inline Hf vec_round(Hf a) { return each(a, [](float x) { return nearbyintf(x); }); } inline Hf vec_abs(Hf a) { return each(a, [](float x) { return fabsf(x); }); }
+inline Hf vec_rsqrte(Hf a) { return each(a, [](float x) { return 1.0002f / sqrtf(x); }); }     // as rough as the real one
+inline Hf vec_min(Hf a, Hf b) { Hf r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) < b.get(i) ? a.get(i) : b.get(i)); return r; }
+inline Hb vec_packsu(Hs a, Hs c) { Hb r; for (int i = 0; i < 8; i++) { r.set(i, clampTo<uint8_t>(a.get(i), 0, 255)); r.set(8 + i, clampTo<uint8_t>(c.get(i), 0, 255)); } return r; }
+typedef Be<float> F32;
