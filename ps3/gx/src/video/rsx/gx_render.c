@@ -824,8 +824,11 @@ static void apply_view_state(gcmContextData *c, const GXState *g)
     const BPState *bp = &g->bp;
     float fw = xf->viewport_scale[0] * 2.0f;
     float fh = xf->viewport_scale[1] * -2.0f;
-    float fx = xf->viewport_offset[0] - 342.0f - xf->viewport_scale[0];
-    float fy = xf->viewport_offset[1] - 342.0f + xf->viewport_scale[1];
+    /* The scissor offset moves the whole picture on its way into the EFB, the
+     * viewport's place as much as the scissor's: a title that draws a small
+     * picture as if at (0,0) puts it in the middle of the EFB this way. */
+    float fx = xf->viewport_offset[0] - 342.0f - xf->viewport_scale[0] - (float)bp->scissor_offset_x;
+    float fy = xf->viewport_offset[1] - 342.0f + xf->viewport_scale[1] - (float)bp->scissor_offset_y;
     float sx = efb_sx_at((int)(fy + 0.5f)), sy = efb_sy();
     int vx, vy, vw, vh, sx0, sy0, sw, sh;
     int ux, uy, uw, uh;             /* the unclipped viewport, surface px */
