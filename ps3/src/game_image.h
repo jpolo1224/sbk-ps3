@@ -49,7 +49,27 @@ constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own 
 // one). It may be any number: asking for a line that does not exist does nothing. The word itself has to lie in memory.
 struct Ahead { uint32_t at; uint8_t reg, index; int16_t offset; bool follow; int16_t near, far; };
 constexpr Ahead AHEAD[] = {
-    {0, 0, 0, 0, false, 0, 0},
+    {0x803770B0u, 28, 0, 0, false, 1168, 0},    // things of 116 bytes, the tenth from here,
+    {0x803770BCu, 29, 0, 0, false, 3272, 0},    // and their second halves of 324
+    {0x800901A8u, 29, 0, 0, false, 264, 0}, {0x800901B8u, 30, 0, 0, false, 548, 0},     // things that may touch
+    {0x80084460u, 3, 0, 0, false, 192, 0},      // the keys of what is animated
+    {0x8055BAB8u, 25, 0, 0, false, -3568, 0},   // a list that lies backwards in memory
+    {0x80564818u, 5, 0, 0, false, 1792, 0},     // voices
+    {0x8059E898u, 29, 0, 0, false, 424, 460}, {0x8059E89Cu, 3, 0, 0, false, 1516, 0},   // what makes sparks and smoke
+    {0x8005EE78u, 3, 0, 0, false, 667, 0},
+    {0x800A9318u, 22, 0, 0, false, 1632, 0},
+    {0x80579CD4u, 4, 0, 0, false, 812, 0},      // boxes that are compared
+    {0x8008A0F8u, 5, 0, 0, false, -512, 0},
+    {0x8040D3E0u, 10, 0, 0, false, 128, 0}, {0x80409814u, 25, 0, 0, false, 516, 0}, {0x8040962Cu, 26, 0, 0, false, 256, 0},     // bones
+    {0x801DDDF8u, 3, 0, 0, false, -512, 0},
+    {0x801345B8u, 3, 0, 0, false, 6168, 0}, {0x80131DA8u, 3, 0, 0, false, 412, 464},
+    {0x80389040u, 3, 0, 0, false, 224, 0},
+    {0x80522278u, 5, 0, 0, false, 384, 0},
+    {0x80071A28u, 30, 0, 12, true, 88, 0},      // the next object that is drawn
+    {0x8056BDF4u, 3, 0, 0, false, 76, 0},
+    {0x803F45D4u, 24, 0, 0, false, 52, 0},
+    {0x80404488u, 30, 0, 0, false, 244, 0}, {0x8040CA04u, 29, 0, 0, false, 128, 0},
+    {0x80381834u, 3, 0, 0, false, 1472, 1580},
 };
 
 // The game's one module: the HOME menu and the movie player. The game puts it in a free piece of memory; here it has a place of

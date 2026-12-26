@@ -30,6 +30,7 @@ int main(int c, char** v) {
     for (size_t i = 0; i < all.size();) { size_t k = i + 1; while (k < all.size() && !(all[k].second & 1)) k++; const u32 from = all[i].second & ~1u, to = k < all.size() ? all[k].second & ~1u : from + 4; block[all[i].first] = {from, {to - from, u32(k - i)}}; i = k; }
     Cache I(32 << 10, 2), D(32 << 10, 4), L(512 << 10, 8); const u32 n = u32(t.size() / 4 - 1), at = be(&t[0]) / 4;
     map<u32, Of> by; map<u32, pair<u64, u64>> where; Of sum; u64 ran = 0, unknown = 0; map<u32, u64> calls; Of* cur = &sum; Of none; double warm = .25, clock = 0; map<pair<u32, u32>, u64> single; map<u32, double> asked; u64 asks = 0, fresh = 0, late = 0; double lateBy = 0; u32 block_ = 0, nth = 0;
+    map<pair<u32, u32>, vector<int>> tried; if (const char* f = getenv("ASK")) if (FILE* a = fopen(f, "r")) { unsigned b, k; int by; while (fscanf(a, "%x %u %d", &b, &k, &by) == 3) tried[{b, k}].push_back(by); fclose(a); }   // block, which of its accesses, how far on
     for (int turn = 0; turn < 1; turn++) for (u32 q = 0; q < n; q++) {
         const u32 x = be(&t[4 + 4 * ((at + q) % n)]); const bool count = q > n * warm; if (!x) continue;
         if (x >> 24 == 0x7F) { if (count) calls[x & 0xFFFFFF]++; continue; }
@@ -42,6 +43,8 @@ int main(int c, char** v) {
             for (u32 l = from >> 7; l <= (from + max(len, 4u) - 1) >> 7; l++) if (!I.touch(l, true)) { if (L.touch(l, true)) cur->code1++; else cur->code2++; }
         } else {
             const u32 l = x >> 7; nth++;
+            if (auto w = tried.find({block_, nth}); w != tried.end()) for (int by : w->second) {     // as if the game's code asked for it here
+                const u32 a = (x + by) >> 7; if (count) asks++; if (D.touch(a, true)) continue; const bool two = L.touch(a, true); if (count && !two) fresh++; asked[a] = clock + (two ? 40 : 500); }
             if (D.touch(l, true)) { auto a = asked.find(l); if (a != asked.end()) { if (a->second > clock) { if (count) { late++; lateBy += a->second - clock; } clock = a->second; } asked.erase(a); } continue; }
             if (L.touch(l, true)) { cur->data1++; clock += 40; continue; } cur->data2++; clock += 500; if (count) { where[x >> 16].first++; single[{block_, nth}]++; }
         }
