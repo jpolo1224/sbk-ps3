@@ -29,8 +29,8 @@ uint32_t s_squeeze; uint16_t s_volume = 0x8000, s_aux[3] = {0x8000, 0x8000, 0x80
 uint32_t s_lists, s_voices; uint64_t s_time;
 
 uint32_t both(const uint16_t* p) { return uint32_t(p[0]) << 16 | p[1]; }
-const uint8_t* sound(uint32_t physical) { static const uint8_t none[16] = {}; const uint32_t a = cached(physical); return inRam(a, 8) ? static_cast<const uint8_t*>(ram(a)) : none; }
-int32_t* words(uint32_t a, uint32_t n) { a = cached(a); return a && inRam(a, n * 4) ? static_cast<int32_t*>(ram(a)) : nullptr; }
+const uint8_t* sound(uint32_t physical) { static const uint8_t none[16] = {}; const uint32_t a = cached(physical); return inRam(a, 8) ? ram(a) : none; }
+int32_t* words(uint32_t a, uint32_t n) { a = cached(a); return a && inRam(a, n * 4) ? reinterpret_cast<int32_t*>(ram(a)) : nullptr; }
 
 // Where a voice's samples come from
 struct Source {
@@ -77,7 +77,7 @@ struct Source {
                 const bool wide = v.format == 0x0A; const uint32_t m = std::min(end - at, left), a = cached(wide ? at * 2 : at);
                 const int32_t c1 = v.coefs[(scale >> 4 & 7) * 2], c2 = v.coefs[(scale >> 4 & 7) * 2 + 1], gain = int16_t(v.gain); const int by = wide ? 11 : 0;
                 if (inRam(a, wide ? m * 2 : m)) {
-                    const int8_t* p8 = static_cast<const int8_t*>(ram(a)); const int16_t* p16 = static_cast<const int16_t*>(ram(a));
+                    const int8_t* p8 = reinterpret_cast<const int8_t*>(ram(a)); const int16_t* p16 = reinterpret_cast<const int16_t*>(ram(a));
                     for (uint32_t k = 0; k < m; k++) { const int32_t x = int16_t(((gain * (wide ? p16[k] : uint8_t(p8[k]))) >> by) + ((c1 * y1) >> by) + ((c2 * y2) >> by)); y2 = y1; y1 = x; out[have + done++] = int16_t(x); }
                     at += m;
                 }
@@ -133,7 +133,7 @@ void ax_run(uint32_t list, uint32_t bytes) {
         [](int16_t* s, uint32_t n, uint16_t v, uint16_t d) { for (uint32_t i = 0; i < n; i++, v += d) s[i] = AxFast::Clamp(int32_t(s[i]) * int32_t(v) >> 15); }); }
     if (!inRam(list, bytes)) return;
     const uint64_t t0 = ticks(); s_lists++;
-    const uint16_t *p = static_cast<const uint16_t*>(ram(list)), *const stop = p + bytes / 2;
+    const uint16_t *p = reinterpret_cast<const uint16_t*>(ram(list)), *const stop = p + bytes / 2;
     auto address = [&p] { const uint32_t a = both(p); p += 2; return a; };
     while (p < stop) {
         const uint16_t command = *p++;
@@ -157,11 +157,11 @@ void ax_run(uint32_t list, uint32_t bytes) {
                 for (uint32_t i = 0; i < N && !loud; i++) loud = s_bus[0][i] > threshold || -int64_t(s_bus[0][i]) > threshold || s_bus[1][i] > threshold || -int64_t(s_bus[1][i]) > threshold;
                 uint32_t row; if (loud) { row = s_squeeze; s_squeeze = release; } else if (s_squeeze) row = 11 + --s_squeeze; else break;
                 if (!inRam(table + row * N * 2, N * 2)) break;
-                const uint16_t* t = static_cast<const uint16_t*>(ram(table + row * N * 2));
+                const uint16_t* t = reinterpret_cast<const uint16_t*>(ram(table + row * N * 2));
                 for (uint32_t i = 0; i < N; i++) { s_bus[0][i] = int32_t(int64_t(s_bus[0][i]) * t[i] >> 15); s_bus[1][i] = int32_t(int64_t(s_bus[1][i]) * t[i] >> 15); } break; }
             case 11: case 12: { const uint16_t volume = *p++; const uint32_t middle = address(), a = cached(address());
                 give(middle, s_bus[2]); if (command == 12) give(middle + N * 4, s_bus[9]);
-                if (inRam(a, N * 4)) { int16_t* o = static_cast<int16_t*>(ram(a)); Ramp r(s_volume, volume);
+                if (inRam(a, N * 4)) { int16_t* o = reinterpret_cast<int16_t*>(ram(a)); Ramp r(s_volume, volume);
                     for (uint32_t i = 0; i < N; i++) { const int64_t v = r.next(); o[i * 2 + 1] = int16_t(s_bus[0][i] = AxFast::Clamp(s_bus[0][i] * v >> 15)); o[i * 2] = int16_t(s_bus[1][i] = AxFast::Clamp(s_bus[1][i] * v >> 15)); } }
                 s_volume = volume; break; }
             case 13: for (int j = 0; j < 4; j++) if (const uint32_t a = cached(address()); inRam(a, SMALL * 2)) std::memset(ram(a), 0, SMALL * 2); break;
