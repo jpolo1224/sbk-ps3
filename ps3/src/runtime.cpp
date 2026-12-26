@@ -148,13 +148,15 @@ void ps3_report_counts(double pictures) {
 extern "C" void* memalign(size_t, size_t);
 constexpr uint32_t RING = 8u << 20, RING_AT = CTX + 0x618;
 extern "C" { volatile bool ps3_trace_now = false; }
+static bool s_ring;  // the counting programs have a number of their own where the ring's place is kept
 void ps3_trace_begin() {
     FILE* f = std::fopen(PS3_USRDIR "/debug/trace.txt", "r"); if (!f) return; std::fclose(f);
     void* const m = memalign(2 * RING, RING); if (!m) { ps3_log("[trace] no memory\n"); return; }
-    std::memset(m, 0, RING); at(RING_AT) = uint32_t(uintptr_t(m)); ps3_log("[trace] begins at %p\n", m);
+    std::memset(m, 0, RING); at(RING_AT) = uint32_t(uintptr_t(m)); s_ring = true; ps3_log("[trace] begins at %p\n", m);
 }
 static void traceCall(uint32_t i) {
-    uint32_t p = at(RING_AT); if (!p) return;
+    if (!s_ring) return;
+    uint32_t p = at(RING_AT);
     at(p) = 0x7F000000u | i; at(RING_AT) = (p + 4) & ~RING;
     if (!ps3_trace_now) return;
     ps3_trace_now = false; p = at(RING_AT) & (RING - 1);
