@@ -4,6 +4,8 @@
 #include "game_image.h"
 #include "gx_front.h"
 #include "ps3_runtime.h"
+#include <sys/stat.h>
+#include <unistd.h>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
