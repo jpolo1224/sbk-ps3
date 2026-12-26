@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstring>
 #ifndef PS3_ID
-#define PS3_ID "STEST0001"
+#define PS3_ID "SBKPS3001"
 #endif
 #define PS3_USRDIR "/dev_hdd0/game/" PS3_ID "/USRDIR"
 void ps3_log(const char* format, ...) __attribute__((format(printf, 1, 2)));

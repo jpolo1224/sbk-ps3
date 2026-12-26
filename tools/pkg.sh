@@ -2,14 +2,14 @@
 # pkg.sh: makes out/stest.pkg from the linked program. Runs only on the machine that has the game (see package.py).
 # Needs PSL1GHT's tools/geohot/include/{keys,oddkeys}.h in tools-local/sign.
 set -euo pipefail
-R=$(cd "$(dirname "$0")/.." && pwd); B=$R/tools-local/ppu/bin/powerpc64-ps3-elf; D=$R/build/pkg; ID=UP0001-STEST0001_00-0000000000000000
+R=$(cd "$(dirname "$0")/.." && pwd); B=$R/tools-local/ppu/bin/powerpc64-ps3-elf; D=$R/build/pkg; ID=UP0001-SBKPS3001_00-0000000000000000
 [ -d "$D" ] && mv "$D" "$(mktemp -d "${TMPDIR:-/tmp}/stest-pkg-old.XXXXXX")/"
 mkdir -p "$D/USRDIR"
 "$B-strip" -o "$R/build/stripped.elf" "$R/out/EBOOT.BIN"
 printf '\x66' | dd of="$R/build/stripped.elf" bs=1 seek=7 conv=notrunc 2>/dev/null # strip forgets which system it is for
 ART=${ART:-$R/art}  # another folder and name for a release: ART=... NAME="..." tools/pkg.sh
 cp "$ART/ICON0.PNG" "$D/"; if [ -f "$ART/PIC1.PNG" ]; then cp "$ART/PIC1.PNG" "$D/"; fi
-python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" STEST0001 "${NAME:-stest}"
+python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" SBKPS3001 "${NAME:-stest}"
 cp "$R/out/vtx_spu.elf" "$D/USRDIR/"
 part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
 { echo "stest. Source code: https://github.com/jpolo1224/stest"
