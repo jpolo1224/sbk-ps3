@@ -177,5 +177,5 @@ void hw_write(uint32_t a, uint32_t v, unsigned n) {
 GAME_FUNCTION(0x8056FC28, IPCReadReg) { c.gpr[3] = ipc_read(c.gpr[3]); return false; }
 GAME_FUNCTION(0x8056FC38, IPCWriteReg) { ipc_write(c.gpr[3], c.gpr[4]); return false; }
 // These two load a program into the sound chip and measure it; ours needs neither (dsp.cpp)
-GAME_FUNCTION(0x8053D13C, OSInitAudioSystem) { (void)c; return false; }
+GAME_FUNCTION(0x8053D13C, OSInitAudioSystem) { (void)c; dsp_reset(); return false; }
 GAME_FUNCTION(0x8053D304, OSStopAudioSystem) { (void)c; return false; }
