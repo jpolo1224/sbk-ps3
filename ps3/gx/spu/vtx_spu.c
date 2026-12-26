@@ -60,37 +60,39 @@ static inline uint32_t dec_since(uint32_t t0) { return (t0 - dec_now()) & 0xFFFF
 /* A transfer the MFC does not take stops all SPUs of the group for good, so
  * none is sent: it is left out, counted, and the first one goes to the log. */
 static uint32_t st_bad, st_bad_first[4], st_gather_all, st_gather_odd;
-static int dma_legal(const void *ls, uint64_t ea, uint32_t size, uint32_t put)
+static __attribute__((noinline)) void dma_bad(const void *ls, uint64_t ea, uint32_t size, uint32_t put)
 {
-    if ((((uint32_t)(uintptr_t)ls | (uint32_t)ea | size) & 15u) == 0 &&
-        (ea >> 32) == 0 && (uint32_t)ea >= 0x10000u && (uint32_t)ea + size > (uint32_t)ea &&
-        (uint32_t)(uintptr_t)ls + size <= 0x40000u)
-        return 1;
     if (!st_bad++) {
         st_bad_first[0] = put; st_bad_first[1] = (uint32_t)(uintptr_t)ls;
         st_bad_first[2] = (uint32_t)ea; st_bad_first[3] = size;
     }
-    return 0;
 }
-static void dma_get(void *ls, uint64_t ea, uint32_t size, int tag)
+static inline int dma_legal(const void *ls, uint64_t ea, uint32_t size)
+{
+    const uint32_t l = (uint32_t)(uintptr_t)ls, e = (uint32_t)ea;
+    return !(((l | e | size) & 15u) | (uint32_t)(ea >> 32) | (e < 0x10000u) | (e + size < e) | (l + size > 0x40000u));
+}
+static __attribute__((noinline)) void dma_pieces(void *ls, uint64_t ea, uint32_t size, int tag, int put)
 {
     uint8_t *p = (uint8_t *)ls;
-    if (size && !dma_legal(ls, ea, size, 0)) return;
+    if (!size) return;
+    if (!dma_legal(ls, ea, size)) { dma_bad(ls, ea, size, (uint32_t)put); return; }
     while (size) {
         uint32_t n = size > 16384u ? 16384u : size;
-        mfc_get(p, ea, n, tag, 0, 0);
+        if (put) mfc_put(p, ea, n, tag, 0, 0); else mfc_get(p, ea, n, tag, 0, 0);
         p += n; ea += n; size -= n;
     }
 }
-static void dma_put(void *ls, uint64_t ea, uint32_t size, int tag)
+/* Nearly every transfer is legal and goes over in one piece. */
+static inline void dma_get(void *ls, uint64_t ea, uint32_t size, int tag)
 {
-    uint8_t *p = (uint8_t *)ls;
-    if (size && !dma_legal(ls, ea, size, 1)) return;
-    while (size) {
-        uint32_t n = size > 16384u ? 16384u : size;
-        mfc_put(p, ea, n, tag, 0, 0);
-        p += n; ea += n; size -= n;
-    }
+    if (__builtin_expect(size - 1u < 16384u && dma_legal(ls, ea, size), 1)) mfc_get(ls, ea, size, tag, 0, 0);
+    else dma_pieces(ls, ea, size, tag, 0);
+}
+static inline void dma_put(void *ls, uint64_t ea, uint32_t size, int tag)
+{
+    if (__builtin_expect(size - 1u < 16384u && dma_legal(ls, ea, size), 1)) mfc_put(ls, ea, size, tag, 0, 0);
+    else dma_pieces(ls, ea, size, tag, 1);
 }
 static void dma_wait(int tag)
 {
@@ -270,8 +272,8 @@ static const uint8_t piece_none[32] __attribute__((aligned(16)));
  * in short ones. Now a job goes through in steps, each a short loop without a
  * branch over up to 256 corners: where every corner's record is (vptr), what
  * its indices are, where the attribute lies (sptr), and the attribute itself,
- * converted by one shuffle. Everything goes in groups of four; the last group
- * repeats the last corner, and what it writes too much is overwritten or never
+ * converted by one shuffle. Everything goes in groups of eight; the last four
+ * repeat the last corner, and what is written too much is overwritten or never
  * sent. tools/spu_time.cpp says what a picture costs, and whether two builds
  * of this program write the same. */
 
@@ -287,10 +289,10 @@ static PlanAttr plan[SPU_VTX_MAX_ATTRS];
 static unsigned plan_n;
 static int      plan_joint;                     /* where the joint's number is, -1: none */
 
-static vec_uint4   vptr[CHUNK / 4u + 1u];
-static vec_uint4   sptr[CHUNK / 4u + 1u];
-static vec_uint4   idx_of[7][CHUNK / 4u + 1u];  /* position, normal, colour, four texture coordinates */
-static vec_uchar16 rec[CHUNK + 4u];             /* 16 bytes of each corner's record, from rec_off on */
+static vec_uint4   vptr[CHUNK / 4u + 4u];
+static vec_uint4   sptr[CHUNK / 4u + 4u];
+static vec_uint4   idx_of[7][CHUNK / 4u + 4u];  /* position, normal, colour, four texture coordinates */
+static vec_uchar16 rec[CHUNK + 8u];             /* 16 bytes of each corner's record, from rec_off on */
 static uint32_t    rec_off;
 static vec_uchar16 far_copy[CHUNK + 4u];
 
@@ -311,34 +313,39 @@ static inline vec_uchar16 ldu(const uint8_t *p)
     return spu_shuffle((vec_uchar16)si_lqd(q, 0), (vec_uchar16)si_lqd(q, 16), pat);
 }
 
-/* The bytes `place` names, counted from the address in word `i` of P. A place
- * of 0x80 stays a zero and one of 0xC0 an 0xFF: the offset is below 16. */
-static inline vec_uchar16 fetch_placed(vec_uint4 P, const int i, vec_uchar16 place)
-{
-    const qword q = i ? si_rotqbyi((qword)P, i * 4) : (qword)P;
-    const vec_uchar16 off = spu_and(spu_shuffle((vec_uchar16)P, (vec_uchar16)P, spu_splats((unsigned char)(i * 4 + 3))), 15);
-    return spu_shuffle((vec_uchar16)si_lqd(q, 0), (vec_uchar16)si_lqd(q, 16), (vec_uchar16)spu_add((vec_uint4)place, (vec_uint4)off));
-}
+/* The bytes `place` names, counted from each of the eight addresses in P0 and
+ * P1. A place of 0x80 stays a zero and one of 0xC0 an 0xFF: the offset is
+ * below 16. Everything is loaded before anything is stored, so that no corner
+ * waits for the one before it. */
+#define ADDR(P, i) si_rotqbyi((qword)(P), (i) * 4)
+#define OFFS(P, i) (vec_uchar16)spu_add((vec_uint4)place, (vec_uint4)spu_and(spu_shuffle((vec_uchar16)(P), (vec_uchar16)(P), k_byte[i]), 15))
+#define EIGHT(D) D(0, P0, 0) D(1, P0, 1) D(2, P0, 2) D(3, P0, 3) D(4, P1, 0) D(5, P1, 1) D(6, P1, 2) D(7, P1, 3)
+#define LOAD_ONE(k, P, i) const qword a##k = ADDR(P, i); const vec_uchar16 x##k = (vec_uchar16)si_lqd(a##k, 0), y##k = (vec_uchar16)si_lqd(a##k, 16), s##k = OFFS(P, i);
+#define PLACE_ONE(k, P, i) const vec_uchar16 q##k = spu_shuffle(x##k, y##k, s##k);
+static const vec_uchar16 k_byte[4] = {{3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3}, {7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7},
+                                      {11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11}, {15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15}};
 
 enum { AS_IS, SIGNED, UNSIGNED };
-static inline __attribute__((always_inline)) void convert(vec_float4 *restrict o, unsigned groups, vec_uchar16 place, vec_float4 scale,
+static inline __attribute__((always_inline)) void convert(vec_float4 *restrict o, unsigned eights, vec_uchar16 place, vec_float4 scale,
                                                           vec_uint4 with, const int how, const int add)
 {
     const vec_uint4 *restrict p = sptr;
     do {
-        const vec_uint4 P = *p++;
-#define ONE(i) { \
-        const vec_uchar16 q = fetch_placed(P, i, place); \
-        vec_uint4 f = how == AS_IS ? (vec_uint4)q : how == SIGNED ? (vec_uint4)spu_mul(spu_convtf((vec_int4)q, 0), scale) \
-                                                                  : (vec_uint4)spu_mul(spu_convtf((vec_uint4)q, 0), scale); \
-        f = spu_or(f, add ? (vec_uint4)o[4 * (i)] : with); \
-        o[4 * (i)] = (vec_float4)f; }
-        ONE(0) ONE(1) ONE(2) ONE(3)
-#undef ONE
-        o += 16;
-    } while (--groups);
+        const vec_uint4 P0 = p[0], P1 = p[1];
+        EIGHT(LOAD_ONE)
+#define OLD_ONE(k, P, i) const vec_uint4 w##k = add ? (vec_uint4)o[4 * (k)] : with;
+        EIGHT(OLD_ONE)
+        EIGHT(PLACE_ONE)
+#define TURN_ONE(k, P, i) const vec_uint4 f##k = how == AS_IS ? (vec_uint4)q##k : how == SIGNED ? (vec_uint4)spu_convtf((vec_int4)q##k, 0) : (vec_uint4)spu_convtf((vec_uint4)q##k, 0);
+        EIGHT(TURN_ONE)
+#define SCALE_ONE(k, P, i) const vec_uint4 g##k = spu_or(how == AS_IS ? f##k : (vec_uint4)spu_mul((vec_float4)f##k, scale), w##k);
+        EIGHT(SCALE_ONE)
+#define STORE_ONE(k, P, i) o[4 * (k)] = (vec_float4)g##k;
+        EIGHT(STORE_ONE)
+        p += 2; o += 32;
+    } while (--eights);
 }
-static void convert_attr(vec_float4 *o, unsigned groups, const PlanAttr *pa, vec_uint4 with, int shift, int add)
+static void convert_attr(vec_float4 *o, unsigned eights, const PlanAttr *pa, vec_uint4 with, int shift, int add)
 {
     unsigned n = pa->count > 3u ? 3u : pa->count;
     vec_uchar16 place;
@@ -346,18 +353,18 @@ static void convert_attr(vec_float4 *o, unsigned groups, const PlanAttr *pa, vec
     place = k_place[pa->fmt == SVF_F32 ? 2 : pa->fmt >= SVF_U16 ? 1 : 0][n];
     if (shift) place = spu_shuffle(place, place, ((vec_uchar16){8,9,10,11,12,13,14,15, 0,1,2,3,4,5,6,7}));
     if (pa->fmt == SVF_F32) {
-        if (add) convert(o, groups, place, pa->scale, with, AS_IS, 1); else convert(o, groups, place, pa->scale, with, AS_IS, 0);
+        if (add) convert(o, eights, place, pa->scale, with, AS_IS, 1); else convert(o, eights, place, pa->scale, with, AS_IS, 0);
     } else if (pa->fmt == SVF_S16 || pa->fmt == SVF_S8) {
-        if (add) convert(o, groups, place, pa->scale, with, SIGNED, 1); else convert(o, groups, place, pa->scale, with, SIGNED, 0);
+        if (add) convert(o, eights, place, pa->scale, with, SIGNED, 1); else convert(o, eights, place, pa->scale, with, SIGNED, 0);
     } else {
-        if (add) convert(o, groups, place, pa->scale, with, UNSIGNED, 1); else convert(o, groups, place, pa->scale, with, UNSIGNED, 0);
+        if (add) convert(o, eights, place, pa->scale, with, UNSIGNED, 1); else convert(o, eights, place, pa->scale, with, UNSIGNED, 0);
     }
 }
 
 static void fill(vec_float4 *o, unsigned n, vec_float4 v)
 {
     unsigned i;
-    for (i = 0; i < n; i += 4u, o += 16) { o[0] = v; o[4] = v; o[8] = v; o[12] = v; }
+    for (i = 0; i < n; i += 8u, o += 32) { o[0] = v; o[4] = v; o[8] = v; o[12] = v; o[16] = v; o[20] = v; o[24] = v; o[28] = v; }
 }
 
 /* The colour goes into the position's last word. */
@@ -368,11 +375,14 @@ static void colours(vec_float4 *restrict o, unsigned n, unsigned fmt)
     if (fmt == SVC_RGBA8 || fmt == SVC_RGBX8 || fmt == SVC_RGB8) {
         const vec_uchar16 place = fmt == SVC_RGBA8 ? whole : solid;
         const vec_uint4 *restrict p = sptr;
-        for (v = 0; v < n; v += 4u, o += 16) {
-            const vec_uint4 P = *p++;
-#define ONE(i) o[4 * (i)] = (vec_float4)spu_sel((vec_uint4)o[4 * (i)], (vec_uint4)fetch_placed(P, i, place), k_white_w);
-            ONE(0) ONE(1) ONE(2) ONE(3)
-#undef ONE
+        for (v = 0; v < n; v += 8u, o += 32, p += 2) {
+            const vec_uint4 P0 = p[0], P1 = p[1];
+            EIGHT(LOAD_ONE)
+#define WAS_ONE(k, P, i) const vec_uint4 w##k = (vec_uint4)o[4 * (k)];
+            EIGHT(WAS_ONE)
+            EIGHT(PLACE_ONE)
+#define PUT_ONE(k, P, i) o[4 * (k)] = (vec_float4)spu_sel(w##k, (vec_uint4)q##k, k_white_w);
+            EIGHT(PUT_ONE)
         }
         return;
     }
@@ -399,9 +409,15 @@ static void load_records(uint32_t off, unsigned n)
     unsigned v;
     if (rec_off == off) return;
     rec_off = off;
-    for (v = 0; v < n; v += 4u, o += 4) {
-        const vec_uint4 P = spu_add(*p++, add);
-        o[0] = fetch_placed(P, 0, k_id); o[1] = fetch_placed(P, 1, k_id); o[2] = fetch_placed(P, 2, k_id); o[3] = fetch_placed(P, 3, k_id);
+    {
+        const vec_uchar16 place = k_id;
+        for (v = 0; v < n; v += 8u, o += 8, p += 2) {
+            const vec_uint4 P0 = spu_add(p[0], add), P1 = spu_add(p[1], add);
+            EIGHT(LOAD_ONE)
+            EIGHT(PLACE_ONE)
+#define KEEP_ONE(k, P, i) o[k] = q##k;
+            EIGHT(KEEP_ONE)
+        }
     }
 }
 static void read_indices(vec_uint4 *restrict o, uint32_t soff, unsigned mode, unsigned n, vec_uint4 *low, vec_uint4 *high)
@@ -413,11 +429,15 @@ static void read_indices(vec_uint4 *restrict o, uint32_t soff, unsigned mode, un
     if (rec_off > soff || soff + 2u > rec_off + 16u) load_records(soff, n);
     b = soff - rec_off;
     two = mode == SVM_IDX8 ? (vec_uchar16){Z,Z,Z,b, Z,Z,Z,b + 16u, Z,Z,Z,Z, Z,Z,Z,Z} : (vec_uchar16){Z,Z,b,b + 1u, Z,Z,b + 16u,b + 17u, Z,Z,Z,Z, Z,Z,Z,Z};
-    for (v = 0; v < n; v += 4u, r += 4) {
-        const vec_uint4 x = (vec_uint4)spu_shuffle(spu_shuffle(r[0], r[1], two), spu_shuffle(r[2], r[3], two), four);
-        *o++ = x;
-        mn = spu_sel(x, mn, spu_cmpgt(x, mn));
-        mx = spu_sel(mx, x, spu_cmpgt(x, mx));
+    for (v = 0; v < n; v += 8u, r += 8, o += 2) {
+        const vec_uchar16 r0 = r[0], r1 = r[1], r2 = r[2], r3 = r[3], r4 = r[4], r5 = r[5], r6 = r[6], r7 = r[7];
+        const vec_uchar16 a = spu_shuffle(r0, r1, two), b_ = spu_shuffle(r2, r3, two), c = spu_shuffle(r4, r5, two), d = spu_shuffle(r6, r7, two);
+        const vec_uint4 x = (vec_uint4)spu_shuffle(a, b_, four), z = (vec_uint4)spu_shuffle(c, d, four);
+        const vec_uint4 y = v + 4u < n ? z : x;         /* what is behind the last group is nobody's */
+        const vec_uint4 g = spu_cmpgt(x, y), lo = spu_sel(x, y, g), hi = spu_sel(y, x, g);
+        o[0] = x; o[1] = z;
+        mn = spu_sel(lo, mn, spu_cmpgt(lo, mn));
+        mx = spu_sel(mx, hi, spu_cmpgt(hi, mx));
     }
     *low = mn; *high = mx;
 }
@@ -470,14 +490,17 @@ static void find_elements(const SpuVtxJob *j, const PlanAttr *pa, unsigned n)
     if (pa->mode == SVM_DIRECT) {
         const vec_uint4 *restrict p = vptr;
         const vec_uint4 add = spu_splats((uint32_t)pa->soff);
-        for (v = 0; v < n; v += 4u) *o++ = spu_add(*p++, add);
+        for (v = 0; v < n; v += 16u, p += 4, o += 4) { const vec_uint4 a = p[0], b = p[1], c = p[2], d = p[3]; o[0] = spu_add(a, add); o[1] = spu_add(b, add); o[2] = spu_add(c, add); o[3] = spu_add(d, add); }
     } else if (pa->far) {
         far_elements(j, pa, n);
     } else {
         const vec_uint4 *restrict p = idx_of[pa->slot];
         const vec_uint4 base = spu_splats(pa->base);
         const vec_ushort8 step = (vec_ushort8)spu_splats((uint32_t)pa->stride);
-        for (v = 0; v < n; v += 4u) *o++ = spu_add(spu_mulo((vec_ushort8)*p++, step), base);
+        for (v = 0; v < n; v += 16u, p += 4, o += 4) {
+            const vec_uint4 a = spu_mulo((vec_ushort8)p[0], step), b = spu_mulo((vec_ushort8)p[1], step), c = spu_mulo((vec_ushort8)p[2], step), d = spu_mulo((vec_ushort8)p[3], step);
+            o[0] = spu_add(a, base); o[1] = spu_add(b, base); o[2] = spu_add(c, base); o[3] = spu_add(d, base);
+        }
     }
 }
 
@@ -698,22 +721,22 @@ static void walk_indices(unsigned n)
 
 static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
 {
-    const unsigned groups = (n + 3u) / 4u;
+    const unsigned eights = (n + 7u) / 8u;
     const vec_uint4 none = spu_splats(0u);
     unsigned a, have = 0;
     for (a = 0; a < plan_n; a++) {
         const PlanAttr *pa = &plan[a];
         find_elements(j, pa, n);
         switch (pa->slot) {
-        case 0: convert_attr(o, groups, pa, k_white_w, 0, 0); break;
-        case 1: convert_attr(o + 1, groups, pa, none, 0, 0); break;
+        case 0: convert_attr(o, eights, pa, k_white_w, 0, 0); break;
+        case 1: convert_attr(o + 1, eights, pa, none, 0, 0); break;
         case 2:
             if (!(have & 1u)) { fill(o, n, (vec_float4)k_white_w); have |= 1u; }
             colours(o, n, pa->fmt); break;
-        case 3: convert_attr(o + 2, groups, pa, none, 0, (have & 16u) != 0); break;
-        case 4: convert_attr(o + 2, groups, pa, none, 1, (have & 8u) != 0); break;
-        case 5: convert_attr(o + 3, groups, pa, none, 0, (have & 64u) != 0); break;
-        default: convert_attr(o + 3, groups, pa, none, 1, (have & 32u) != 0); break;
+        case 3: convert_attr(o + 2, eights, pa, none, 0, (have & 16u) != 0); break;
+        case 4: convert_attr(o + 2, eights, pa, none, 1, (have & 8u) != 0); break;
+        case 5: convert_attr(o + 3, eights, pa, none, 0, (have & 64u) != 0); break;
+        default: convert_attr(o + 3, eights, pa, none, 1, (have & 32u) != 0); break;
         }
         have |= 1u << pa->slot;
     }
@@ -729,7 +752,7 @@ static void run_job(const SpuVtxJob *j)
     const int run = (j->flags & SPU_JOB_RUN) != 0;
     const int scan = (j->flags & SPU_JOB_SCAN) != 0;
     uint32_t win_used = 0, stream_skew, stream_len, done = 0;
-    unsigned a, n, far = 0;
+    unsigned a, n, far = 0, off_;
     PrimWalk w;
 
     stream_len = run ? j->stream_bytes : (uint32_t)j->vert_count * j->vert_size;
@@ -801,11 +824,14 @@ static void run_job(const SpuVtxJob *j)
     if (run) {
         /* A short list is padded with degenerate triangles up to what
          * the PPU already told the RSX to draw. */
-        uint16_t *ix = (uint16_t *)idx_buf;
-        if (s_nidx > j->nidx)
-            s_nidx = j->nidx;             /* the reservation's size */
-        while (s_nidx < j->nidx && s_nidx < SPU_RUN_MAX_IDX)
-            ix[s_nidx++] = (uint16_t)j->idx_first;   /* degenerate */
+        const uint32_t want = j->nidx < SPU_RUN_MAX_IDX ? j->nidx : SPU_RUN_MAX_IDX;
+        if (s_nidx < want) {
+            const vec_ushort8 v = spu_splats((unsigned short)j->idx_first);   /* degenerate */
+            vec_ushort8 *o = idx_buf + (s_nidx >> 3);
+            *o = spu_sel(*o, v, (vec_ushort8)spu_rlmaskqwbyte(spu_splats(0xFFFFFFFFu), -(int)((s_nidx & 7u) * 2u)));
+            for (off_ = (s_nidx >> 3) + 1u; off_ < (want + 7u) >> 3; off_++) idx_buf[off_] = v;
+        }
+        s_nidx = want;                /* the reservation's size */
         if (s_nidx)
             dma_put(idx_buf, j->idx_ea, (s_nidx * 2u + 15u) & ~15u, TAG_OUT);
     }
