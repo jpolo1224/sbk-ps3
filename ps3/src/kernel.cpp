@@ -134,7 +134,9 @@ bool kernel_waiting(CpuContext& c) {
     return true;
 }
 uint64_t kernel_idle() { return s_idle; }
+void ax_status();
 void kernel_status() {
+    ax_status();
     ps3_log("[os] %s s: %llu interrupts, %llu alarms, %llu threads entered; interrupts %s, causes %08x\n", ps3_seconds(), (unsigned long long)s_taken[0], (unsigned long long)s_taken[1], (unsigned long long)s_switches, at(MSR) & 0x8000u ? "on" : "off", unsigned(hw_causes()));
     runtime_status();
     const uint32_t now = at(CURRENT_THREAD);

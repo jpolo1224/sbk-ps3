@@ -56,7 +56,7 @@ void soundControl(uint16_t v) {
     const bool on = v & 0x8000; s_dsp[0x1B] = v;
     if (on && !s_playing) {
         s_from = cached(uint32_t(s_dsp[0x18]) << 16 | s_dsp[0x19]); s_bytes = (v & 0x7FFFu) * 32; s_playing = true;
-        const uint32_t rate = s_ai[0] & 0x40 ? 48000 : 32000; sound_start(rate);
+        const uint32_t rate = s_ai[0] & 0x40 ? 32000 : 48000; sound_start(rate);
         s_blockTicks = s_bytes ? TICKS * (s_bytes / 4) / rate : TICKS / 100;
         ps3_log("[sound] blocks of %u bytes, %u a second\n", unsigned(s_bytes), unsigned(rate));
         s_blockSeen = s_blocks.load(); s_sound = ticks() + s_blockTicks; s_dsp[5] |= 8; { lv2syscall2(94, s_wake, 1); }
