@@ -32,6 +32,7 @@ static inline vector float vld_u(const u32 *p)
 #include <stdarg.h>
 #include <stdlib.h>
 #include <rsx/rsx.h>
+#include "vram.h"
 #include <altivec.h>
 
 extern gcmContextData *rsx_context(void);
