@@ -42,7 +42,7 @@ struct Lift {
     std::vector<uint8_t> save;                // per instruction: part of saving or restoring a whole float register
     bool load(const std::string& disc);
     void run();
-    int at(uint32_t a) const { return a < game::MEM1 || a >= game::IMAGE_END ? -1 : index[(a - game::MEM1) >> 2]; }
+    int at(uint32_t a) const { return a < game::MEM1 || a >= game::MODULE_END ? -1 : index[(a - game::MEM1) >> 2]; }
 };
 uint32_t f_writes(uint32_t w);  // which floats an instruction of the game sets
 struct D { unsigned op, d, a, b, c, x, rc; int imm; D(uint32_t w) : op(w >> 26), d(w >> 21 & 31), a(w >> 16 & 31), b(w >> 11 & 31), c(w >> 6 & 31), x(w >> 1 & 0x3FF), rc(w & 1), imm(int16_t(w)) {} };

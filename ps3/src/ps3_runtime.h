@@ -23,7 +23,7 @@ constexpr uint32_t PS1 = CTX, HLE = CTX + 0x128, TRAP = CTX + 0x12C, FIFO = CTX 
 template <typename T = uint32_t> inline T& at(uint32_t a) { return *reinterpret_cast<T*>(uintptr_t(a)); }
 inline uint8_t* ram(uint32_t a) { return reinterpret_cast<uint8_t*>(uintptr_t(a)); }
 inline uint32_t cached(uint32_t a) { return a ? (a & 0x1FFFFFFFu) | 0x80000000u : 0; }  // from a physical or uncached address
-inline bool inRam(uint32_t a, uint32_t n) { return (a >= 0x80000000u && a < 0x81800000u && n <= 0x81800000u - a) || (a >= 0x90000000u && a < 0x94000000u && n <= 0x94000000u - a); }
+inline bool inRam(uint32_t a, uint32_t n) { return (a >= 0x80000000u && a < 0x81890000u && n <= 0x81890000u - a) || (a >= 0x90000000u && a < 0x94000000u && n <= 0x94000000u - a); }
 
 // A function of the game's that ours stands in for. It returns true when the context it leaves is to be entered at pc.
 struct NativeFunction { uint32_t address; bool (*run)(CpuContext&); const char* name; NativeFunction* next; NativeFunction(uint32_t a, bool (*f)(CpuContext&), const char* n); };

@@ -17,10 +17,12 @@ typedef uint32_t u32;
 static vector<uint8_t> rd(const string& p) { vector<uint8_t> b; FILE* f = fopen(p.c_str(), "rb"); if (!f) return b; fseek(f, 0, 2); b.resize(ftell(f)); rewind(f); if (fread(b.data(), 1, b.size(), f) != b.size()) b.clear(); fclose(f); return b; }
 
 bool Lift::load(const string& disc) {
-    mem.assign(game::IMAGE_END - game::MEM1, 0); im.mem = mem.data(); im.user = this;
+    mem.assign(game::MODULE_END - game::MEM1, 0); im.mem = mem.data(); im.user = this;
     im.pointer = [](void* u, u32, u32 v) { if (!(v & 3)) ((Lift*)u)->entries.insert(v); };
     auto dol = rd(disc + "/sys/main.dol");
     if (!game::load_dol(im, dol.data(), dol.size())) { fprintf(stderr, "%s\n", im.error); return false; }
+    auto module = rd(disc + "/files/hbm_part.rso"), names = rd(disc + "/files/" + (const char*)&mem[game::MODULE_NAMES - game::MEM1]);
+    if (!game::load_module(im, module.data(), module.size(), names.data(), names.size())) { fprintf(stderr, "%s\n", im.error); return false; }
     return true;
 }
 
@@ -93,7 +95,7 @@ void Lift::run() {
     for (int c = 0; c < im.codes; c++) for (u32 a = im.code[c].from; a < im.code[c].to; a += 4) { index[(a - game::MEM1) >> 2] = int(ins.size()); ins.push_back({a, word(a), 0, 0, false, false, 0}); }
     const int N = int(ins.size()); save.assign(N, 0);
     // ---- where code can be entered
-    for (u32 a = game::MEM1 + 0x4000; a + 4 <= game::IMAGE_END; a += 4) if (at(a) < 0) { u32 v = word(a); if (!(v & 3) && at(v) >= 0) entries.insert(v); }
+    for (u32 a = game::MEM1 + 0x4000; a + 4 <= game::MODULE_END; a += 4) if (at(a) < 0) { u32 v = word(a); if (!(v & 3) && at(v) >= 0) entries.insert(v); }
     vector<int> target(N, -1);
     for (int k = 0; k < N; k++) {
         D i(ins[k].w); u32 a = ins[k].at, w = ins[k].w;
@@ -320,7 +322,7 @@ void Lift::run() {
             if (u32 v = upper(k, i.a)) { s.known |= 1u << i.a; s.val[i.a] = v; }
         // a variable at a fixed address, and whether it holds a hardware register's
         auto fixed = [&](unsigned a, int d) -> u32 { return a == 13 ? game::SDA + d : a == 2 ? game::SDA2 + d : a && s.known >> a & 1 ? s.val[a] + d : 0; };
-        auto holds = [&](u32 e) { return e && (keeps.count(e) || (e >= game::MEM1 && e + 4 <= game::IMAGE_END && !(e & 3) && word(e) >> 25 == 0xCC000000u >> 25)); };
+        auto holds = [&](u32 e) { return e && (keeps.count(e) || (e >= game::MEM1 && e + 4 <= game::MODULE_END && !(e & 3) && word(e) >> 25 == 0xCC000000u >> 25)); };
         // a calculation with a hardware address in it
         int sum_to = -1;
         if (i.op == 14 && i.a && close(i.a)) sum_to = i.d; else if (i.op == 15 && i.a && (close(i.a) || (!(s.known >> i.a & 1) && (w & 0xFFFF) >= 0xCC00 && (w & 0xFFFF) < 0xCE00))) sum_to = i.d;
@@ -401,7 +403,7 @@ void Lift::run() {
         case 56: case 57: case 60: case 61: {
             int d = int(w << 20) >> 20, g = w >> 12 & 7, one = w >> 15 & 1; bool up = i.op & 1, ldq = i.op < 60;
             if (save[k]) { if (ldq) { if (emit) forget(i.d); } else if (emit) putback(i.d); E(ldq ? Df(58, 2, 1, d) : ld(2, ctx::PS1 + 8 * i.d)); E(ldq ? st(2, ctx::PS1 + 8 * i.d) : Df(62, 2, 1, d)); note("whole float kept"); break; }
-            const u32 fmt = packed_fixed[g] != ~0u ? packed_fixed[g] : s.gknown >> g & 1 ? s.gval[g] : ~0u;  // the lower half: storing, the upper one: loading
+            const u32 fmt = s.gknown >> g & 1 ? s.gval[g] : packed_fixed[g];  // the lower half: storing, the upper one: loading
             const int form = fmt == ~0u ? -1 : int(fmt >> (ldq ? 16 : 0) & 7), scale = fmt == ~0u ? 0 : int(fmt >> (ldq ? 24 : 8) & 63);
             if (g && fmt != ~0u && form && form < 4) bad("an odd format");
             if (g && fmt == ~0u) bad("format followed in vain"); else if (g && emit && !room(scale && !ldq ? 5 : 4)) { bad("no room"); if (getenv("LIFT_ROOM")) printf("%08X free %d guest %08X fin %016llx fout %016llx\n", pc, __builtin_popcount(~guest), guest, (unsigned long long)fin[k], (unsigned long long)fout[k]); }

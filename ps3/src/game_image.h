@@ -5,7 +5,7 @@
 #include <cstddef>
 
 namespace game {
-constexpr uint32_t MEM1 = 0x80000000u, IMAGE_END = 0x80830000u;  // everything the files fill lies in this range
+constexpr uint32_t MEM1 = 0x80000000u, IMAGE_END = 0x80830000u;  // main.dol lies in this range
 
 struct Range { uint32_t from, to; };
 // USA, revision 0
@@ -35,6 +35,15 @@ constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0
 constexpr uint32_t WAITS[] = {0x80089490u, 0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
+// The game's one module: the HOME menu and the movie player. The game puts it in a free piece of memory; here it has a place of
+// its own, right above the Wii's first memory, so that it can be converted like the rest.
+constexpr uint32_t MODULE = 0x81800000u, MODULE_END = 0x81890000u;
+constexpr uint32_t MODULE_LOAD = 0x800C905Cu, MODULE_UNLOAD = 0x800C920Cu;   // the game's functions for it
+constexpr uint32_t MODULE_LINKS = 0x806BCC50u, MODULE_LINK_COUNT = 31;        // names, and the variables that get their addresses
+constexpr uint32_t MODULE_NAMES = 0x8066A98Cu;                                // the text with the name of the file that lists the game's functions
+constexpr uint32_t MODULE_NONE = 0x800C8DC4u, MODULE_VARIABLE = 0x80803F54u;  // what the variables hold without it; the game's pointer to it
+constexpr uint32_t SECTIONS[] = {0, 0x80004000u, 0x80026C00u};                // of main.dol, as the game's list of names counts them
+
 struct Image {
     uint8_t* mem;          // stands for MEM1
     Range code[8]; int codes = 0;
@@ -49,4 +58,8 @@ inline void put32(uint8_t* p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2]
 inline void put16(uint8_t* p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
 
 bool load_dol(Image& im, const uint8_t* dol, size_t n);
+// names: the game's list of its own functions (.sel)
+bool load_module(Image& im, const uint8_t* module, size_t n, const uint8_t* names, size_t m);
+uint32_t module_export(const uint8_t* module, const char* name);  // its address, or 0
+inline uint32_t module_begin(const uint8_t* d, int which) { return MODULE + be32(d + be32(d + 12) + 8 * d[32 + which]) + be32(d + 36 + 4 * which); }  // what runs when it is loaded (0) and unloaded (1)
 }

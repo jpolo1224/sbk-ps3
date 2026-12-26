@@ -24,6 +24,7 @@ struct Mem {
         auto f = w.find(a); if (f != w.end()) return f->second;
         // code and what never changes comes from the disc, the rest is made up
         if (a >= game::MEM1 + 0x4000 && a < 0x80663300u && (L.mem[a - game::MEM1] || L.at(a) >= 0)) return L.mem[a - game::MEM1];
+        if (a >= game::MODULE && a < game::MODULE_END) return L.mem[a - game::MEM1];
         if (a >= 0x80805A60u && a < 0x80810560u) return L.mem[a - game::MEM1];
         u64 h = mix(seed ^ (a & ~3u)); u32 v; switch (h & 7) { case 0: case 1: case 2: v = 0x80C00000u + (u32(h >> 8) & 0x3FFFFC); break; case 3: v = u32(h >> 8) & 0xFF; break; case 4: v = -(u32(h >> 8) & 0xFF); break; case 5: v = fb(float(int(h >> 8 & 0xFFFF) - 0x8000) / 64.f); break; case 6: v = 0; break; default: v = u32(h >> 16); }
         return v >> (24 - 8 * (a & 3));
@@ -98,7 +99,7 @@ struct Run {
         case 36: case 37: case 38: case 39: case 44: case 45: case 52: case 53: case 54: case 55: { u32 a = (i.a ? R(i.a) : 0) + imm; store(i.op, i.d, a); if (i.op & 1) c.r[i.a] = a; break; }
         case 46: { u32 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) load(32, r, a); break; } case 47: { u32 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) store(36, r, a); break; }
         case 56: case 57: case 60: case 61: { const int G = w >> 12 & 7; if (G) {  // packed numbers
-                const u32 fmt = packed_fixed[G] != ~0u ? packed_fixed[G] : c.gk >> G & 1 ? c.gq[G] : ~0u; if (fmt == ~0u) throw Out();
+                const u32 fmt = c.gk >> G & 1 ? c.gq[G] : packed_fixed[G]; if (fmt == ~0u) throw Out();
                 if ((fmt >> (i.op < 60 ? 24 : 8) & 63) > 15) throw Out();  /* no model has such a scale */ const int form = fmt >> (i.op < 60 ? 16 : 0) & 7, scale = int(fmt >> (i.op < 60 ? 24 : 8) << 26) >> 26; if (form < 4) throw Out(); u32 a = R(i.a) + (int(w << 20) >> 20); const int size = form & 1 ? 2 : 1, count = w >> 15 & 1 ? 1 : 2; double v[2] = {1, 1};
                 if (a >> 8 == 0xCC0080) throw Out();
                 for (int n = 0; n < count; n++) { ea(a + n * size); if (i.op < 60) { u32 x = u32(gm.get(a + n * size, size)); v[n] = form == 4 || form == 5 ? int(x) : form == 6 ? int(int8_t(x)) : int(int16_t(x)); }

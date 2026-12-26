@@ -8,6 +8,7 @@
 #include <malloc.h>
 #include <memory>
 #include <pthread.h>
+#include <string>
 #include <ppu-lv2.h>
 #include <sys/process.h>
 #include <sys/stat.h>
@@ -65,6 +66,28 @@ void* run(void*) {
 }
 void ps3_free_memory(unsigned* system, unsigned* own) {
     uint32_t info[2] = {}; lv2syscall1(352, uint64_t(uintptr_t(info))); *system = info[1] >> 10; *own = unsigned(mallinfo().fordblks) >> 10;
+}
+// The game loads its module: ours goes to the place it was converted for, then its beginning runs as the game would run it
+GAME_FUNCTION(game::MODULE_LOAD, LoadModule) {
+    constexpr size_t MOST = 640 << 10, NAMES = 16 << 10; std::unique_ptr<uint8_t[]> file(new uint8_t[MOST]), names(new uint8_t[NAMES]);
+    const size_t n = readTo("files/hbm_part.rso", file.get(), MOST), m = readTo((std::string("files/") + reinterpret_cast<const char*>(ram(game::MODULE_NAMES))).c_str(), names.get(), NAMES);
+    game::Image im{}; im.mem = ram(game::MEM1);
+    if (!game::load_module(im, file.get(), n, names.get(), m)) ps3_fatal("%s", im.error);
+    ps3_fill_places(game::MODULE, game::MODULE_END);
+    for (uint32_t i = 0; i < game::MODULE_LINK_COUNT; i++) {
+        const uint32_t link = game::MODULE_LINKS + 8 * i; const char* name = reinterpret_cast<const char*>(ram(at(link)));
+        const uint32_t to = game::module_export(file.get(), name); if (!to) ps3_fatal("the module has no %s", name);
+        at(at(link + 4)) = to;
+    }
+    at(game::MODULE_VARIABLE) = game::MODULE;
+    ps3_log("[ps3] %s s: the module is in place\n", ps3_seconds());
+    c.pc = game::module_begin(file.get(), 0); return true;
+}
+GAME_FUNCTION(game::MODULE_UNLOAD, UnloadModule) {
+    if (!at(game::MODULE_VARIABLE)) return false;
+    for (uint32_t i = 0; i < game::MODULE_LINK_COUNT; i++) at(at(game::MODULE_LINKS + 8 * i + 4)) = game::MODULE_NONE;
+    at(game::MODULE_VARIABLE) = 0; ps3_log("[ps3] %s s: the module is out\n", ps3_seconds());
+    c.pc = game::module_begin(ram(game::MODULE), 1); return true;
 }
 // The game's messages, in the log
 GAME_FUNCTION(0x8053E07C, OSReport) {
