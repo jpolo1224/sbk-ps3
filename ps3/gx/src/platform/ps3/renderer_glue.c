@@ -156,6 +156,20 @@ static void prof_snapshot(void)
     s_prof_window_frames = 0;
 }
 
+/* What each phase took since this was last asked, in ticks: for telling where a
+ * single slow picture went. The counters begin again at every report. */
+unsigned prof_since(u32 *out)
+{
+    static u64 was[PH_COUNT];
+    int i;
+    for (i = 0; i < PH_COUNT; i++) {
+        const u64 now = g_prof.acc[i];
+        out[i] = (u32)(now >= was[i] ? now - was[i] : now);
+        was[i] = now;
+    }
+    return PH_COUNT;
+}
+
 /* The profiler costs two timebase reads per region, ~15,000 regions a race
  * frame: off until the control port's `prof` first asks, then on for good. */
 static volatile int s_prof_wanted;
@@ -668,6 +682,9 @@ static const struct GxSink s_sink = {
     sink_draw_run,
 };
 
+/* The pixel registers as they are, for the reader of the commands: most writes change nothing. */
+const u32 *mkw_renderer_bp(void) { return gx_state()->bp.raw; }
+
 const struct GxSink *mkw_renderer_sink(void)
 {
     return &s_sink;
@@ -698,6 +715,8 @@ void gx_overlay_end(void)
     g->xf = s_aside.xf;
     g->xf.mirror_dirty_pos = g->xf.mirror_dirty_post = ~0ull;
     g->xf.mirror_dirty_nrm = ~0u;
+    { extern u32 g_bp_rest_generation; g_bp_rest_generation++; }
     g_bp_generation++; g_xf_generation++; g_cp_generation++;
+    { extern u32 g_xf_rest_generation; g_xf_rest_generation++; }
     g_prog_generation++; g_xf_light_generation++; g_xf_post_generation++;
 }

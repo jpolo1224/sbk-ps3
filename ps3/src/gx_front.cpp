@@ -35,7 +35,7 @@ struct GxSink {  // the same table as in ps3/gx/src/platform/ps3/renderer_glue.c
     void (*draw_run)(void*, unsigned, const uint8_t*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 };
 static_assert(sizeof(GxSink) == 11 * sizeof(void*));
-const GxSink* mkw_renderer_sink(void);
+const GxSink* mkw_renderer_sink(void); const uint32_t* mkw_renderer_bp(void); uint32_t dirty_seq(void); int dirty_since(uint32_t, uint32_t, uint32_t);
 int mkw_renderer_stats(char*, unsigned);
 uint64_t mkw_renderer_frames(void);
 void dirty_mark(uint32_t, uint32_t);
@@ -47,9 +47,12 @@ extern uint64_t g_ppu_draws, g_ppu_verts, g_spu_too_big;
 extern uint32_t g_keep_used;
 void gx_render_texture_cost(char* out, unsigned n);
 void gx_render_left(char* to, unsigned size);
+const char* mkw_renderer_profile(); void mkw_prof_parse_begin(); void mkw_prof_parse_end();
+void gx_render_why(char* to, unsigned size, double pictures);
 void vram_state(uint32_t out[4]);
-extern uint64_t g_sg_count, g_sg_ticks[4];
-extern int g_light_report;
+extern uint64_t g_sg_count, g_sg_ticks[4], g_fp_recolored, g_small_joined, g_small_begun, g_small_cut[6];
+extern int g_light_report; extern uint32_t g_bp_by[256];
+extern "C" void (*g_fp_say)(const char*, ...); extern int g_ftrace_arm; extern uint32_t g_ftrace_from, g_draw_skip_min, g_draw_skip_max, g_draw_info_idx, g_draw_info_minv, g_draw_info_tex; extern int g_draw_info_arm; int gx_render_dump_copy(unsigned index, void (*say)(const char*, ...));
 double rsx_display_hz(void);
 void log_init(void);
 // what the renderer asks of its surroundings
@@ -122,7 +125,7 @@ void toList(const uint8_t* p, uint32_t n) {
         const uint32_t base = reg<uint32_t>(PI_BASE) & 0x1FFFFFE0u, end = reg<uint32_t>(PI_END) & 0x1FFFFFE0u, raw = reg<uint32_t>(PI_WPTR);
         uint32_t w = raw & 0x1FFFFFE0u, wrap = raw & 0x20000000u;
         if (end <= base) continue;  // no place to write to yet
-        if (inRam(w | 0x80000000u, 32)) std::memcpy(reinterpret_cast<void*>(uintptr_t(w | 0x80000000u)), s_burst, 32);
+        if (inRam(w | 0x80000000u, 32)) { std::memcpy(reinterpret_cast<void*>(uintptr_t(w | 0x80000000u)), s_burst, 32); dirty_mark(w | 0x80000000u, 32); }
         w += 32; if (w >= end) { w = base; wrap = 0x20000000u; }
         setReg<uint32_t>(PI_WPTR, w | wrap);
     }
@@ -159,23 +162,27 @@ uint32_t vertexSize(unsigned vat) {  // one byte off here and every command afte
 void loadCp(uint8_t r, uint32_t v) {
     const unsigned n = r & 15;
     switch (r & 0xF0) {
-        case 0x50: s_vcdLo = v; s_sizeKnown = 0; break;
-        case 0x60: s_vcdHi = v; s_sizeKnown = 0; break;
-        case 0x70: if (n < 8) { s_vatA[n] = v; s_sizeKnown &= ~(1u << n); } break;
-        case 0x80: if (n < 8) { s_vatB[n] = v; s_sizeKnown &= ~(1u << n); } break;
-        case 0x90: if (n < 8) { s_vatC[n] = v; s_sizeKnown &= ~(1u << n); } break;
+        case 0x50: if (s_vcdLo != v) { s_vcdLo = v; s_sizeKnown = 0; } break;
+        case 0x60: if (s_vcdHi != v) { s_vcdHi = v; s_sizeKnown = 0; } break;
+        case 0x70: if (n < 8 && s_vatA[n] != v) { s_vatA[n] = v; s_sizeKnown &= ~(1u << n); } break;
+        case 0x80: if (n < 8 && s_vatB[n] != v) { s_vatB[n] = v; s_sizeKnown &= ~(1u << n); } break;
+        case 0x90: if (n < 8 && s_vatC[n] != v) { s_vatC[n] = v; s_sizeKnown &= ~(1u << n); } break;
     }
     s_sink->load_cp(s_sink->ctx, r, v);
 }
 // Where the time of the slowest picture since the last line in the log went
 struct Slow { uint32_t whole, idle, spu, build, builds, drawing, buffer, ring; } s_slow;
+extern "C" unsigned prof_since(uint32_t* out);
+uint32_t s_slowParts[32];
 uint64_t s_idle; unsigned s_over20, s_over30;
 void pictureDone() {
     static uint64_t at, idle, spu, build, builds, drawn, buffer, ring;
+    uint32_t parts[32] = {}; prof_since(parts);  // all nothing unless the phases are being timed
     const uint64_t t = ticks(), b = g_sg_ticks[0] + g_sg_ticks[1] + g_sg_ticks[2] + g_sg_ticks[3], w = t - at;
     if (at && w < 79800000u * 2ull) {
         if (w > 79800u * 20) s_over20++;
         if (w > 79800u * 30) s_over30++;
+        if (w > s_slow.whole) std::memcpy(s_slowParts, parts, sizeof parts);
         if (w > s_slow.whole) s_slow = {uint32_t(w), uint32_t(s_idle - idle), uint32_t(g_spu_join_ticks - spu), uint32_t(b - build), uint32_t(g_sg_count - builds), uint32_t(s_draws - drawn), uint32_t(g_flip_wait_ticks - buffer), uint32_t(g_ring_wait_ticks - ring)};
     }
     at = t; idle = s_idle; spu = g_spu_join_ticks; build = b; builds = g_sg_count; drawn = s_draws; buffer = g_flip_wait_ticks; ring = g_ring_wait_ticks;
@@ -194,7 +201,9 @@ void skipCopy(uint32_t w) {
     for (const uint32_t v : {b[0x49 - 0x49], b[0x4A - 0x49], b[0x4B - 0x49], b[0x4D - 0x49], w}) s_skip.hash = (s_skip.hash ^ v) * 16777619u;
     s_skip.copies++;
 }
+extern uint32_t s_picture;
 void skipPicture() {
+    s_picture++;
     // for trying this out where everything is fast: the file holds how many milliseconds each picture shall take longer
     // (tenths of them), and the second number how many more the game itself takes
     static bool asked = false;
@@ -272,6 +281,24 @@ void lost(const uint8_t* start, const uint8_t* p, const uint8_t* end, bool list)
     for (; q < end && q < p + 64; q += 32) { char line[72]; unsigned k = 0; for (unsigned i = 0; i < 32 && q + i < end; i++) k += unsigned(snprintf(line + k, 4, "%02x", q[i])); ps3_log("[gx]   %p %s\n", (const void*)q, line); }
 }
 
+// A pixel register that holds this already: nothing to do, unless it is one that acts, or a mask waits for the next write
+const uint32_t* s_bpNow = nullptr; uint64_t s_bpAll, s_bpSame;
+struct Acts { bool at[256] = {}; constexpr Acts() { for (int i : {0x45, 0x47, 0x48, 0x52, 0x64, 0x65, 0x66, 0x67, 0x68, 0xFE}) at[i] = true; } };
+constexpr Acts s_acts;
+inline bool sameBp(uint32_t w) { return s_bpNow[w >> 24] == (w & 0xFFFFFF) && s_bpNow[0xFE] == 0xFFFFFF && !s_acts.at[w >> 24]; }
+
+// A mask and the write it is for, together: whether nothing is different afterwards
+inline bool sameMasked(uint32_t mask, uint32_t w) {
+    const uint32_t r = w >> 24, now = s_bpNow[r];
+    return mask >> 24 == 0xFE && r != 0xFE && !s_acts.at[r] && (r < 0xE0 || r > 0xE7) && s_bpNow[0xFE] == 0xFFFFFF && !((now ^ w) & mask & 0xFFFFFF);
+}
+
+// Where the strips of a shape in a display list end. To find that, the head of every strip has to be looked at, and on a PS3
+// each lies in a line of memory of its own. So it is kept until the list's memory changes; the head of
+// the last strip, next to what is read afterwards anyway, is compared as well, and now and then all is read again.
+struct Kept { uint32_t at, limit, bytes, prims, corners, index, seq, made, last, word; uint16_t size; uint8_t vat, op; };
+constexpr uint32_t KEPT = 4096; Kept s_kept[KEPT]; uint32_t s_picture = 0; uint64_t s_keptHits, s_keptMade, s_keptWrong;
+
 // Reads whole commands; what is left of one that has not arrived in full waits for the next turn.
 size_t parse(const uint8_t* const start, size_t n, bool list) {
     const uint8_t *p = start, *const end = start + n;
@@ -289,13 +316,25 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
             if (!size && count) { s_seenN = seen; lost(start, p, end, list); s_unknown++; p += 3; continue; }
             if (have < total) break;
             if (list && count && joinable(op)) {  // the strips of one shape go over together
-                const uint8_t *q = p + total, *stop = q; uint32_t prims = 1, corners = count, index = indices(op, count);
-                for (;;) {
-                    while (q < end && !*q) q++;
-                    if (end - q < 3 || *q < 0x80 || *q >= 0xC0 || (*q & 7) != vat || !joinable(*q)) break;
-                    const uint32_t c2 = rd<uint16_t>(q + 1), i2 = indices(*q, c2); const size_t t2 = 3 + size_t(c2) * size;
-                    if (size_t(end - q) < t2 || corners + c2 > 4096 || index + i2 > 8192 || size_t(q + t2 - p) > 60u * 1024 || prims >= 4096) break;
-                    q += t2; stop = q; prims++; corners += c2; index += i2;
+                const uint32_t where = uint32_t(uintptr_t(p)), limit = uint32_t(end - p), now = dirty_seq();
+                Kept& e = s_kept[(where >> 5) * 2654435761u >> 20];
+                const bool known = e.at == where && e.limit == limit && e.size == size && e.vat == vat && e.op == op;
+                bool right = known && s_picture - e.made < 256 + (where >> 5 & 63);
+                if (right && e.seq != now) { if (dirty_since(where, e.bytes, e.seq)) right = false; else e.seq = now; }
+                if (right && rd<uint32_t>(p + e.last) != e.word) { right = false; s_keptWrong++; }
+                const uint8_t* stop; uint32_t prims, corners, index;
+                if (right) { stop = p + e.bytes; prims = e.prims; corners = e.corners; index = e.index; s_keptHits++; }
+                else {
+                    const uint8_t *q = stop = p + total, *head = p; prims = 1; corners = count; index = indices(op, count);
+                    for (;;) {
+                        while (q < end && !*q) q++;
+                        if (end - q < 3 || *q < 0x80 || *q >= 0xC0 || (*q & 7) != vat || !joinable(*q)) break;
+                        const uint32_t c2 = rd<uint16_t>(q + 1), i2 = indices(*q, c2); const size_t t2 = 3 + size_t(c2) * size;
+                        if (size_t(end - q) < t2 || corners + c2 > 4096 || index + i2 > 8192 || size_t(q + t2 - p) > 60u * 1024 || prims >= 4096) break;
+                        head = q; q += t2; stop = q; prims++; corners += c2; index += i2;
+                    }
+                    if (known && s_picture - e.made >= 256 && e.bytes != uint32_t(stop - p)) s_keptWrong++;  // changed, and nobody said so
+                    e = {where, limit, uint32_t(stop - p), prims, corners, index, now, s_picture, uint32_t(head - p), size >= 1 ? rd<uint32_t>(head) : 0, uint16_t(size), uint8_t(vat), op}; s_keptMade++;
                 }
                 if (prims > 1) { if (!s_skip.now) s_sink->draw_run(s_sink->ctx, vat, p, uint32_t(stop - p), prims, corners, index, size); s_draws += prims; p = stop; continue; }
             }
@@ -335,7 +374,16 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
                 s_seenN = seen; parse(reinterpret_cast<const uint8_t*>(uintptr_t(a)), size, true); seen = s_seenN;
                 continue;
             }
-            case 0x61: if (have < 5) goto out; saw(p); loadBp(rd<uint32_t>(p + 1)); p += 5; continue;
+            case 0x61: if (have < 5) goto out;
+                if (s_bpNow) {
+                    const uint8_t* const from = p;
+                    while (end - p >= 5 && *p == 0x61 && sameBp(rd<uint32_t>(p + 1))) p += 5;
+                    while (end - p >= 10 && p[0] == 0x61 && p[1] == 0xFE && p[5] == 0x61 && sameMasked(rd<uint32_t>(p + 1), rd<uint32_t>(p + 6))) p += 10;
+                    s_bpSame += unsigned(p - from) / 5;
+                    if (p != from) continue;
+                    s_bpAll++;
+                }
+                saw(p); loadBp(rd<uint32_t>(p + 1)); p += 5; continue;
             default:
                 s_seenN = seen; lost(start, p, end, list);
                 if (s_unknown++ < 8) ps3_log("[gx] unknown command %02x %s, after %llu drawn\n", op, list ? "in a display list" : "in the stream", (unsigned long long)s_draws);
@@ -363,6 +411,28 @@ void housekeeping() {
         static int test = -1; static uint64_t from; if (test < 0) { FILE* f = std::fopen("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/ps_menu.txt", "r"); test = 0; if (f) { if (std::fscanf(f, "%d", &test) != 1) test = 1; std::fclose(f); } from = t; }
         if (test) { const bool open = (t - from) / 79800000u % 20 >= 14; if (open != s_menu) { ps3_log("[ps3] the test menu %s, %u pictures shown, %u flips were never told of\n", open ? "opens" : "closes", unsigned(rsx_flips_shown()), unsigned(g_flips_lost)); s_menu = open; rsx_hold_flips = open ? test : 0; } }
     }
+    {   // debug/trace.txt: one picture's shapes, the textures made by drawing and the game's memory are written to files next to it, and it is removed
+        static int asks = -1; static uint64_t looked; struct stat st; static const char file[] = "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/trace.txt";
+        if (asks < 0) { asks = !stat("/dev_hdd0/game/" PS3_ID "/USRDIR/debug", &st); if (asks) g_fp_say = ps3_log; }
+        if (asks == 2 && !g_ftrace_arm) { asks = 1; for (unsigned i = 0; i < 96; i++) gx_render_dump_copy(i, ps3_log);
+            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 24u << 20}, {"mem2", 0x90000000u, 64u << 20}};
+            for (auto& m : parts) { char p[128]; std::sprintf(p, "/dev_hdd0/game/%s/USRDIR/debug/%s.bin", PS3_ID, m.name); if (FILE* f = std::fopen(p, "wb")) { std::fwrite(ram(m.from), 1, m.size, f); std::fclose(f); } }
+            if (FILE* f = std::fopen(PS3_USRDIR "/debug/stream.bin", "wb")) {  // the last commands the game sent, oldest first
+                const uint64_t to = s_read.load(); const size_t off = size_t(to % RING); if (to > RING) std::fwrite(s_ring + off, 1, RING - off, f); std::fwrite(s_ring, 1, off, f); std::fclose(f); }
+            ps3_log("[gx] a picture and the game's memory were written down\n"); }
+        // debug/mem.txt: the game's memory alone, also when it no longer draws; with that, what each thread does
+        if (asks == 1 && t - looked > TICKS && !std::remove("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/mem.txt")) {
+            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 24u << 20}, {"mem2", 0x90000000u, 64u << 20}};
+            for (auto& m : parts) { char p[128]; std::sprintf(p, "/dev_hdd0/game/%s/USRDIR/debug/%s.bin", PS3_ID, m.name); if (FILE* f = std::fopen(p, "wb")) { std::fwrite(ram(m.from), 1, m.size, f); std::fclose(f); } }
+            kernel_status(); ps3_log("[gx] the game's memory was written down\n"); }
+        if (asks == 1 && t - looked > TICKS) { looked = t; 
+            // debug/trace.txt may hold the first shape to write down; debug/skip.txt holds the first and last + 1 of the shapes to leave out
+            unsigned a = 0, b = 0; if (FILE* f = std::fopen("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/skip.txt", "r")) { if (std::fscanf(f, "%u %u", &a, &b) != 2) a = b = 0; std::fclose(f); }
+            g_draw_skip_min = a; g_draw_skip_max = b;
+            // debug/info.txt: the number of a shape to describe in the log, each time it is another one
+            static unsigned told = ~0u; if (FILE* f = std::fopen("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/info.txt", "r")) { if (std::fscanf(f, "%u", &a) == 1 && a != told) { told = a; g_draw_info_minv = g_draw_info_tex = 0; g_draw_info_idx = a; g_draw_info_arm = 1; } std::fclose(f); }
+            if (!stat(file, &st)) { a = 0; if (FILE* f = std::fopen(file, "r")) { if (std::fscanf(f, "%u", &a) != 1) a = 0; std::fclose(f); } g_ftrace_from = a; unlink(file); g_ftrace_arm = 1; asks = 2; } }
+    }
     if (t - report < 79800000ull * 10) return;
     const uint64_t frames = mkw_renderer_frames(); static char text[4096];
     ps3_log("[gx] %.1f pictures a second, %llu drawn, %llu lists, %llu unknown, %llu waits for room, %u gaps in the sound\n", report ? double(frames - shown) * 79800000.0 / double(t - report) : 0.0,
@@ -374,6 +444,9 @@ void housekeeping() {
     }
     ps3_log("[gx] slowest picture %.1f ms: %.1f waiting for the game, %.1f for the SPUs, %.1f for a free buffer, %.1f for the RSX to read on, %.1f making %u shaders, %u drawn; %u over 20 ms, %u over 30\n",
         ms(s_slow.whole), ms(s_slow.idle), ms(s_slow.spu), ms(s_slow.buffer), ms(s_slow.ring), ms(s_slow.build), unsigned(s_slow.builds), unsigned(s_slow.drawing), s_over20, s_over30);
+    if (s_slowParts[0]) ps3_log("[gx] of it: %.1f reading and waiting, %.1f lists, %.1f state, %.1f drawing begun %.1f + %.1f, %.1f SPU jobs, %.1f corners, %.1f textures, %.1f programs (%.1f written), %.1f commands, %.1f constants, %.1f lights, %.1f waiting for SPUs, %.1f for the refresh, %.1f for the RSX\n",
+        ms(s_slowParts[0]), ms(s_slowParts[3]), ms(s_slowParts[4]), ms(s_slowParts[2] + s_slowParts[5]), ms(s_slowParts[2]), ms(s_slowParts[5]), ms(s_slowParts[6]), ms(s_slowParts[7]), ms(s_slowParts[9]), ms(s_slowParts[10]), ms(s_slowParts[1]), ms(s_slowParts[11]), ms(s_slowParts[15]), ms(s_slowParts[16]), ms(s_slowParts[8]), ms(s_slowParts[13]), ms(s_slowParts[14]));
+    std::memset(s_slowParts, 0, sizeof s_slowParts);
     {   // where an average picture's time goes
         static uint64_t was[7], n0; const uint64_t now[7] = {t, s_idle, g_spu_join_ticks, g_ring_wait_ticks, g_flip_wait_ticks, g_ring_wraps, s_gameJoin}, n = frames - n0;
         if (n0 && n) ps3_log("[gx] an average picture: %.1f ms, %.1f waiting for the game, %.1f for the SPUs (%.1f before the game goes on), %.1f for the RSX to read on, %.1f for a free buffer, %.0f runs of commands\n",
@@ -382,7 +455,20 @@ void housekeeping() {
         { uint32_t v[4]; vram_state(v); ps3_log("[gx] graphics memory: %u KB in %u pieces, %u KB free, the largest %u KB\n", unsigned(v[0]), unsigned(v[3]), unsigned(v[1]), unsigned(v[2])); }
         char cost[256]; gx_render_texture_cost(cost, sizeof cost); ps3_log("[gx] textures in these ten seconds: %s\n", cost);
         static uint64_t kept[4]; const uint64_t k[4] = {g_kept_hits, g_kept_made, g_kept_changed, g_spu_jobs};
-        if (n0 && n) ps3_log("[gx] shapes a picture: %.0f drawn as they were, %.0f converted jobs; %llu newly kept, %llu had changed; %u KB kept, begun again %llu times\n",
+        // debug/phases.txt: where the drawing thread's time goes (measuring costs some itself)
+        { static int phases = -1; if (phases < 0) { FILE* f = std::fopen(PS3_USRDIR "/debug/phases.txt", "r"); phases = f != nullptr; if (f) std::fclose(f); }
+          if (phases) { char line[1100]; snprintf(line, sizeof line, "%s", mkw_renderer_profile()); for (char* p = std::strtok(line, "\n"); p; p = std::strtok(nullptr, "\n")) ps3_log("[phase] %s\n", p); } }
+        { static uint64_t w[8]; const uint64_t v[8] = {g_small_begun, g_small_joined, g_small_cut[0], g_small_cut[1], g_small_cut[2], g_small_cut[3], g_small_cut[4], 0}; double d[8]; for (unsigned i = 0; i < 8; i++) { d[i] = n ? double(v[i] - w[i]) / double(n) : 0.0; w[i] = v[i]; }
+          ps3_log("[gx] small shapes a picture: %.0f begin a draw, %.0f join it; what follows does not join for its colours or textures %.0f, matrices %.0f, format %.0f, size %.0f, else %.0f\n", d[0], d[1], d[2], d[3], d[4], d[5], d[6]); }
+        { static uint32_t was[256]; char line[200]; unsigned at = 0; line[0] = 0; uint32_t d[256]; for (unsigned i = 0; i < 256; i++) { d[i] = g_bp_by[i] - was[i]; was[i] = g_bp_by[i]; }
+          for (unsigned k = 0; k < 12 && n; k++) { unsigned best = 0; for (unsigned i = 1; i < 256; i++) if (d[i] > d[best]) best = i; if (!d[best]) break; at += unsigned(snprintf(line + at, sizeof line - at, " %02x %.0f", best, double(d[best]) / double(n))); d[best] = 0; }
+          ps3_log("[gx] pixel registers that changed most, each with how often a picture:%s\n", line); }
+        { static uint64_t built, again; ps3_log("[gx] programs made: %llu, of them %llu the same as an earlier one in other colours\n", (unsigned long long)(g_sg_count - built), (unsigned long long)(g_fp_recolored - again)); built = g_sg_count; again = g_fp_recolored; }
+        { static uint64_t w[5]; const uint64_t q[5] = {s_keptHits, s_keptMade, s_keptWrong, s_bpSame, s_bpAll}; if (n0 && n)
+            ps3_log("[gx] ends of shapes a picture: %.0f known, %.1f looked for; %llu had changed unsaid; pixel registers: %.0f that hold it already, %.0f others\n", double(q[0] - w[0]) / double(n), double(q[1] - w[1]) / double(n), (unsigned long long)(q[2] - w[2]), double(q[3] - w[3]) / double(n), double(q[4] - w[4]) / double(n));
+          std::memcpy(w, q, sizeof w); }
+        if (n0 && n) { char why[500]; gx_render_why(why, sizeof why, double(n)); ps3_log("[gx] converted a picture: %s\n", why); }
+        if (n0 && n) ps3_log("[gx] shapes a picture: %.0f drawn as they were, %.0f converted jobs; in ten seconds %llu newly kept, %llu had changed; %u KB kept, begun again %llu times\n",
             double(k[0] - kept[0]) / double(n), double(k[3] - kept[3]) / double(n), (unsigned long long)(k[1] - kept[1]), (unsigned long long)(k[2] - kept[2]), g_keep_used >> 10, (unsigned long long)g_kept_full);
         static uint64_t ppu[3]; const uint64_t q[3] = {g_ppu_draws, g_ppu_verts, g_spu_too_big};
         if (n0 && n) ps3_log("[gx] left to the main processor a picture: %.1f shapes, %.0f points; %.1f shapes were more than one job\n", double(q[0] - ppu[0]) / double(n), double(q[1] - ppu[1]) / double(n), double(q[2] - ppu[2]) / double(n));
@@ -417,7 +503,7 @@ void housekeeping() {
 }
 void* thread(void*) {
     log_init();
-    s_sink->start(s_sink->ctx);
+    s_sink->start(s_sink->ctx); s_bpNow = mkw_renderer_bp();
     sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, systemEvent, nullptr);
     uint64_t at = 0;
     for (;;) {
@@ -426,7 +512,7 @@ void* thread(void*) {
         size_t used = 0;
         if (to != at) {
             const size_t off = size_t(at % RING), have = size_t(to - at), first = off + have <= RING ? have : RING - off;
-            used = parse(s_ring + off, first, false);
+            mkw_prof_parse_begin(); used = parse(s_ring + off, first, false); mkw_prof_parse_end();
             if (used < first && first < have) {  // cut in two by the end of the ring: its head goes in front of the start
                 const size_t head = first - used;
                 if (head > BEFORE) ps3_fatal("a graphics command of more than %u bytes", unsigned(head));

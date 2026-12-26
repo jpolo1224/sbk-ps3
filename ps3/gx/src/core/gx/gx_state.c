@@ -82,6 +82,9 @@ u32 g_prog_generation;
  * dearly for -- on every draw. A write anywhere in a range bumps its counter. */
 u32 g_xf_light_generation;   /* lights, channel colours and controls */
 u32 g_xf_post_generation;    /* post-transform matrices and their indices */
+u32 g_xf_rest_generation;    /* everything but the position matrices (0 to 9) and the normal ones:
+                              * small shapes that differ in those alone share a draw (gx_render.c) */
+#define XF_ONLY_PLACES(a, n) ((u32)(a) + (n) <= 120u || ((a) >= 0x400u && (u32)(a) + (n) <= 0x460u))
 
 static void xf_note_region(u16 a)
 {
@@ -146,6 +149,7 @@ void gx_state_load_xf(GXState *g, u16 addr, const u32 *values, unsigned count)
     if (xf_unchanged(g, addr, values, count))
         return;
     g_xf_generation++;
+    if (!XF_ONLY_PLACES(addr, count)) g_xf_rest_generation++;
     unsigned i;
     int prog = 0;
 
@@ -188,8 +192,21 @@ static int bp_write_acts(u8 reg)
            reg == BP_TRIGGER_EFB_COPY || (reg >= 0x64u && reg <= 0x68u) || reg == BP_BP_MASK;
 }
 
+u32 g_bp_rest_generation;       /* the same without colour register c0 (tev_program.h, g_tev_carry) */
+u32 g_bp_by[256];               /* which registers changed, for the log */
+
 void gx_state_load_bp(GXState *g, u8 reg, u32 value)
 {
+    /* The mask alone changes nothing yet; the write after it is judged by what it leaves. */
+    if (reg == BP_BP_MASK) {
+        g->bp.raw[BP_BP_MASK] = value & 0x00FFFFFFu;
+        return;
+    }
+    /* 0xE0..0xE7 are two sets in one, the registers and the constants: what the other one got last says nothing. */
+    if (reg >= 0xE0u && reg <= 0xE7u && g->bp.tev_last[value >> 23 & 1u][reg - 0xE0u] == (value & 0x00FFFFFFu)) {
+        g->bp.raw[BP_BP_MASK] = 0x00FFFFFFu;
+        return;
+    }
     {   /* The value the write would leave, with a pending mask applied as
          * bp_write applies it (not to the TEV colour registers). */
         const u32 mask = g->bp.raw[BP_BP_MASK];
@@ -202,6 +219,8 @@ void gx_state_load_bp(GXState *g, u8 reg, u32 value)
         }
     }
     g_bp_generation++;
+    g_bp_by[reg]++;
+    if ((reg != 0xE2u && reg != 0xE3u) || value >> 23 & 1u) g_bp_rest_generation++;
     {
         u32 masked = value & 0x00FFFFFFu;
         if (g->bp.raw[reg] != masked &&
@@ -283,6 +302,7 @@ void gx_state_load_index(GXState *g, u8 which, u16 index, u16 xf_addr, u8 count)
         }
     }
     g_xf_generation++;
+    if (!XF_ONLY_PLACES(xf_addr, count)) g_xf_rest_generation++;
 
     for (i = 0; i < count; i++) {
         u16 a = (u16)(xf_addr + i);
@@ -313,6 +333,22 @@ void gx_state_load_cp(GXState *g, u8 reg, u32 value)
     GXCPRegs *cp = &g->parser.cp;
     unsigned n = reg & 0x0Fu;
 
+    {   /* What is there already changes nothing: small shapes go on sharing a draw */
+        const u32 *was = NULL;
+        switch (reg & 0xF0u) {
+        case CP_REG_MATINDEX_A:  was = &cp->matindex_a; break;
+        case CP_REG_MATINDEX_B:  was = &cp->matindex_b; break;
+        case CP_REG_VCD_LO:      was = &cp->vcd_lo; break;
+        case CP_REG_VCD_HI:      was = &cp->vcd_hi; break;
+        case CP_REG_VAT_A:       if (n < GX_NUM_VAT) was = &cp->vat_a[n]; break;
+        case CP_REG_VAT_B:       if (n < GX_NUM_VAT) was = &cp->vat_b[n]; break;
+        case CP_REG_VAT_C:       if (n < GX_NUM_VAT) was = &cp->vat_c[n]; break;
+        case CP_REG_ARRAY_BASE:  was = &cp->array_base[n]; break;
+        case CP_REG_ARRAY_STRIDE:was = &cp->array_stride[n]; break;
+        default: break;
+        }
+        if (was && *was == value) return;
+    }
     g_cp_generation++;
 
     switch (reg & 0xF0u) {
