@@ -14,6 +14,7 @@
 #include <sysutil/sysutil.h>
 #include <unistd.h>
 extern std::atomic<bool> g_sound_record;  // sound.cpp
+uint32_t hw_blocks_lost();                // hw.cpp
 
 uint64_t kernel_idle(), dsp_frames();
 void ps3_free_memory(unsigned* system, unsigned* own);
@@ -385,7 +386,7 @@ void housekeeping() {
     }
     {
         static uint64_t idle, time; const uint64_t i = kernel_idle(); static uint64_t sounds; const uint64_t f = dsp_frames();
-        if (time) ps3_log("[gx] the game's side: %.0f%% of the time at work, %.1f blocks of sound a second\n", 100.0 - 100.0 * double(i - idle) / double(t - time), double(f - sounds) * 79800000.0 / double(t - time));
+        if (time) ps3_log("[gx] the game's side: %.0f%% of the time at work, %.1f blocks of sound a second, %u lost so far\n", 100.0 - 100.0 * double(i - idle) / double(t - time), double(f - sounds) * 79800000.0 / double(t - time), unsigned(hw_blocks_lost()));
         idle = i; time = t; sounds = f;
     }
     { static uint64_t left; if (s_skip.count != left) ps3_log("[gx] %llu pictures left out to keep the game at its speed\n", (unsigned long long)(s_skip.count - left)); left = s_skip.count; }
