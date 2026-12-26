@@ -114,14 +114,14 @@ bool ask(const char* text, bool question) {
 }
 
 struct Bar {
-    bool open; int at = 0; uint64_t all, done = 0;
+    bool open; int at = 0; uint64_t all, done = 0, last = 0;
     Bar(const char* text, uint64_t bytes) : all(bytes ? bytes : 1) {
         show(); open = !msgDialogOpen2(msgType(MSG_DIALOG_MUTE_ON | MSG_DIALOG_SINGLE_PROGRESSBAR | MSG_DIALOG_DISABLE_CANCEL_ON), text, nullptr, nullptr, nullptr);
     }
     void add(uint64_t n) {
         done += n; const int percent = int(std::min<uint64_t>(done * 100 / all, 100));
         if (open && percent > at) { msgDialogProgressBarInc(MSG_PROGRESSBAR_INDEX0, percent - at); at = percent; }
-        show();
+        if (ticks() - last > TICKS / 20) { show(); last = ticks(); }  // a picture waits for the screen: not one for each small file
     }
     ~Bar() { if (open) msgDialogAbort(); settle(); }
 };
