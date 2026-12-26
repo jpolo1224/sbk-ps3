@@ -347,7 +347,7 @@ out:
     return size_t(p - start);
 }
 
-extern volatile bool ps3_trace_now;  // runtime.cpp
+extern "C" volatile bool ps3_trace_now;  // runtime.cpp
 volatile bool s_menu = false; uint32_t s_menuFlips; extern "C" uint32_t rsx_flips_shown(void);
 void systemEvent(u64 status, u64, void*) {
     if (status == SYSUTIL_EXIT_GAME) ps3_quit("by the player");

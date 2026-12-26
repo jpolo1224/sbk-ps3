@@ -147,7 +147,7 @@ void ps3_report_counts(double pictures) {
 // and written to debug/trace.bin when asked for (debug/trace-now.txt): first the place in the ring, then all of it
 extern "C" void* memalign(size_t, size_t);
 constexpr uint32_t RING = 8u << 20, RING_AT = CTX + 0x618;
-volatile bool ps3_trace_now = false;
+extern "C" { volatile bool ps3_trace_now = false; }
 void ps3_trace_begin() {
     FILE* f = std::fopen(PS3_USRDIR "/debug/trace.txt", "r"); if (!f) return; std::fclose(f);
     void* const m = memalign(2 * RING, RING); if (!m) { ps3_log("[trace] no memory\n"); return; }
