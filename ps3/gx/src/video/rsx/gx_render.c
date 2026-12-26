@@ -2547,12 +2547,15 @@ static int draw_samples_texture(const GXState *g, u32 addr)
 
 static void batch_flush(void);   /* draw batching, below */
 static void light_report_edge(void);
+static void pixel_report_edge(void);
+extern int g_pixel_report;
 
 void gx_render_frame_begin(void)
 {
     batch_flush();
     ftrace_frame_edge();
     light_report_edge();
+    pixel_report_edge();
     /* Frame s_tex_frame's draws are all queued: fence them (see
      * tex_quarantine_reap), then reap what earlier fences released. */
     rsx_fence_emit(s_tex_frame + 1u);
@@ -2791,6 +2794,63 @@ static FpEntry *fragment_program_for_state(const GXState *g, u32 clock)
     g_sg_count++;
     g_gx_render.programs_built++;
     return e;
+}
+
+/* Where a picture's pixels go (debug/pixels.txt, gx_front.cpp): for one picture as it is, and one whose depth test lets
+ * everything through, how many pixels each colour program worked on, how long the program is, and when the RSX was
+ * through with it. On a real PS3 the times are what counts; an emulator can only show the pixels. */
+int g_pixel_report;                 /* 1 asked for, 2 a picture as it is, 3 one without the depth test */
+#define PX_MOST 2040u
+static struct { u32 serial, shapes; u16 words, regs; u8 maps, blend, ztest, zwrite, atest; } s_px[PX_MOST];
+static unsigned s_px_n;
+
+static void pixel_mark(const RsxFragProgram *fp, const BPState *bp)
+{
+    gcmContextData *c = rsx_context();
+    if (s_px_n >= PX_MOST) return;
+    if (s_px_n && s_px[s_px_n - 1].serial == fp->serial && s_px[s_px_n - 1].blend == bp->blend.blend_enable &&
+        s_px[s_px_n - 1].ztest == bp->zmode.enable) { s_px[s_px_n - 1].shapes++; return; }
+    if (s_px_n) rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, s_px_n);
+    else { rsxSetClearReport(c, GCM_ZPASS_PIXEL_CNT); rsxSetZPixelCountEnable(c, GCM_TRUE); rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, 0); }
+    memset(&s_px[s_px_n], 0, sizeof s_px[0]);
+    s_px[s_px_n].serial = fp->serial; s_px[s_px_n].words = (u16)fp->words; s_px[s_px_n].regs = (u16)fp->num_regs;
+    s_px[s_px_n].maps = (u8)__builtin_popcount(tev_texmap_mask(bp));
+    s_px[s_px_n].blend = bp->blend.blend_enable; s_px[s_px_n].ztest = bp->zmode.enable; s_px[s_px_n].zwrite = bp->zmode.update_enable;
+    s_px[s_px_n].atest = bp->alpha_test.comp0 != 7 || bp->alpha_test.comp1 != 7; s_px[s_px_n].shapes = 1;
+    s_px_n++;
+}
+
+static void pixel_report_edge(void)
+{
+    if (!g_pixel_report) return;
+    if (g_pixel_report >= 2 && s_px_n) {
+        static struct { u32 serial; u16 words, regs; u8 maps, blend, atest; u32 shapes; u64 pixels, ns; } sum[256];
+        unsigned i, k, n = 0; u64 pixels = 0, work = 0, first, last;
+        gcmContextData *c = rsx_context();
+        rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, s_px_n); rsxSetZPixelCountEnable(c, GCM_FALSE);
+        rsx_wait_idle();
+        first = gcmGetReportDataAddress(0)->timer; last = gcmGetReportDataAddress(s_px_n)->timer;
+        memset(sum, 0, sizeof sum);
+        for (i = 0; i < s_px_n; i++) {
+            const u32 a = gcmGetReportDataAddress(i)->value, b = gcmGetReportDataAddress(i + 1)->value;
+            const u64 t = gcmGetReportDataAddress(i + 1)->timer - gcmGetReportDataAddress(i)->timer;
+            for (k = 0; k < n && !(sum[k].serial == s_px[i].serial && sum[k].blend == s_px[i].blend); k++) { }
+            if (k == 256) continue;
+            if (k == n) { n++; sum[k].serial = s_px[i].serial; sum[k].words = s_px[i].words; sum[k].regs = s_px[i].regs; sum[k].maps = s_px[i].maps; sum[k].blend = s_px[i].blend; sum[k].atest = s_px[i].atest; }
+            sum[k].pixels += b - a; sum[k].shapes += s_px[i].shapes; sum[k].ns += t; pixels += b - a; work += (u64)(b - a) * (s_px[i].words / 4u);
+        }
+        LOG_INFO(LOG_CORE, "PIXELS %s: %u K pixels, %u K steps, %u programs, %u changes, %u x %u, %u us", g_pixel_report == 2 ? "as it is" : "without depth",
+                 (unsigned)(pixels / 1000u), (unsigned)(work / 1000u), n, s_px_n, (unsigned)rsx_efb_width(), (unsigned)rsx_efb_height(), (unsigned)((last - first) / 1000u));
+        for (i = 0; i < n && i < 40u; i++) {
+            unsigned best = i;
+            for (k = i + 1; k < n; k++) if (sum[k].pixels * sum[k].words > sum[best].pixels * sum[best].words) best = k;
+            { __typeof__(sum[0]) t = sum[i]; sum[i] = sum[best]; sum[best] = t; }
+            LOG_INFO(LOG_CORE, "PIXELS   program %u: %u K pixels x %u steps, %u registers, %u textures%s%s, %u shapes, %u us", (unsigned)sum[i].serial, (unsigned)(sum[i].pixels / 1000u),
+                     sum[i].words / 4u, sum[i].regs, sum[i].maps, sum[i].blend ? ", blended" : "", sum[i].atest ? ", cut out" : "", (unsigned)sum[i].shapes, (unsigned)(sum[i].ns / 1000u));
+        }
+    }
+    s_px_n = 0;
+    g_pixel_report = g_pixel_report == 3 ? 0 : g_pixel_report + 1;
 }
 
 /* One picture's lighting in words (debug/light.txt, gx_front.cpp): every kind
@@ -3165,7 +3225,7 @@ static void apply_pipeline_state(gcmContextData *c, const BPState *bp)
         key[2] = bp->raw[0x42]; key[3] = bp->raw[BP_ZCOMPARE];
         key[4] = bp->raw[0xF3];              /* alpha test func/refs */
         key[5] = bp->raw[0x00];              /* genmode: cull mode   */
-        key[6] = g_gx_state_mask;
+        key[6] = g_gx_state_mask ^ (g_pixel_report == 3 ? 0x80000000u : 0);
         key[7] = ((u32)(g_tev_show_alpha & 1) << 1) | (u32)(g_tev_show_red & 1);
         if (s_pipe_key_valid && memcmp(key, s_pipe_key, sizeof key) == 0)
             return;
@@ -3252,7 +3312,7 @@ after_blend:
      * Skipping the write left a live LEQUAL test under a mask that claimed
      * depth was disabled, so the race-world bisect never actually ran. */
     if (g_gx_state_mask & 4) {
-        rsxSetDepthFunc(c, gx_compare_to_gcm(bp->zmode.func));
+        rsxSetDepthFunc(c, g_pixel_report == 3 ? GCM_ALWAYS : gx_compare_to_gcm(bp->zmode.func));
         rsxSetDepthTestEnable(c, bp->zmode.enable ? GCM_TRUE : GCM_FALSE);
         rsxSetDepthWriteEnable(c, bp->zmode.update_enable ? GCM_TRUE : GCM_FALSE);
     } else {
@@ -4385,6 +4445,7 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
     apply_pipeline_state(c, &g->bp);
     if (s_clr.on) efb_clear_now();
     apply_view_state(c, g);
+    if (g_pixel_report >= 2) pixel_mark(sh->fp, &g->bp);
     prof_exit();
 
     /* Attribute this draw to the rectangle it rendered under, and note
