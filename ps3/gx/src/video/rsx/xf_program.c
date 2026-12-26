@@ -354,7 +354,12 @@ int g_xf_show_mode;
 unsigned g_xf_mat_carry;
 /* The corners follow one of two joints each, and the record's last word says which: (1, 0) or (0, 1). The first joint's
  * matrix is in XF_CONST_POSMTX, the other's in XF_CONST_NRMMTX, so no lights. XF_CONST_PROJ holds the projection alone. */
-unsigned g_xf_pair;
+unsigned g_xf_pair;                 /* 2: its colours are the draw's as well, the third byte says which */
+#define XR_FEW 11
+static VPSrc colour_in(unsigned chan)
+{
+    return chan ? vp_input(VP_IN_COL1) : g_xf_pair == 2u ? vp_temp(XR_FEW) : vp_input(VP_IN_COL0);
+}
 
 /* Only where that colour is all there is to the channel: from the register, with no light, for colour and alpha alike. */
 int xf_can_carry_mat(const GXState *g)
@@ -370,17 +375,16 @@ static void emit_channel(VPEmitter *e, const GXState *g, unsigned chan,
     u32 ccol = g->xf.mem[0x100E + chan];
     u32 calp = g->xf.mem[0x1010 + chan];
     unsigned out = chan ? VP_OUT_COL1 : VP_OUT_COL0;
-    unsigned vin = chan ? VP_IN_COL1 : VP_IN_COL0;
     unsigned rgbmask = VP_MASK_X | VP_MASK_Y | VP_MASK_Z;
     unsigned i;
 
     /* XR_MAT holds the material colour: the vertex's, or the register's. */
     vp_emit_vec(e, VP_VEC_MOV, XR_MAT, 0, rgbmask, 0,
-                LIT_MATSRC(ccol) || (g_xf_mat_carry && !chan) ? vp_input(vin)
+                LIT_MATSRC(ccol) || (g_xf_mat_carry && !chan) ? colour_in(chan)
                                  : vp_const(XF_CONST_MATERIAL(chan)),
                 vp_none(), vp_none());
     vp_emit_vec(e, VP_VEC_MOV, XR_MAT, 0, VP_MASK_W, 0,
-                LIT_MATSRC(calp) || (g_xf_mat_carry && !chan) ? vp_input(vin)
+                LIT_MATSRC(calp) || (g_xf_mat_carry && !chan) ? colour_in(chan)
                                  : vp_const(XF_CONST_MATERIAL(chan)),
                 vp_none(), vp_none());
 
@@ -390,14 +394,14 @@ static void emit_channel(VPEmitter *e, const GXState *g, unsigned chan,
      * one code path instead of two. */
     if (LIT_ENABLE(ccol))
         vp_emit_vec(e, VP_VEC_MOV, XR_ACC, 0, rgbmask, 0,
-                    LIT_AMBSRC(ccol) ? vp_input(vin)
+                    LIT_AMBSRC(ccol) ? colour_in(chan)
                                      : vp_const(XF_CONST_AMBIENT(chan)),
                     vp_none(), vp_none());
     else
         emit_set_one(e, XR_ACC, rgbmask);
     if (LIT_ENABLE(calp))
         vp_emit_vec(e, VP_VEC_MOV, XR_ACC, 0, VP_MASK_W, 0,
-                    LIT_AMBSRC(calp) ? vp_input(vin)
+                    LIT_AMBSRC(calp) ? colour_in(chan)
                                      : vp_const(XF_CONST_AMBIENT(chan)),
                     vp_none(), vp_none());
     else
@@ -432,7 +436,7 @@ static void emit_channel(VPEmitter *e, const GXState *g, unsigned chan,
         vp_emit_vec(e, VP_VEC_MOV, out, 1, VP_MASK_ALL, 0,
                     vp_swizzle(vp_const(XF_CONST_ONE), 1, 0, 0, 1), vp_none(), vp_none());
     else if (g_xf_show_mode == 4)   /* `xfshow attr`: the colour attribute, untouched */
-        vp_emit_vec(e, VP_VEC_MOV, out, 1, VP_MASK_ALL, 0, vp_input(vin), vp_none(), vp_none());
+        vp_emit_vec(e, VP_VEC_MOV, out, 1, VP_MASK_ALL, 0, colour_in(chan), vp_none(), vp_none());
     else
         vp_emit_vec(e, VP_VEC_MUL, out, 1, VP_MASK_ALL, 0,
                     vp_temp(XR_MAT), vp_temp(XR_ACC), vp_none());
@@ -518,9 +522,9 @@ static void emit_texgen(VPEmitter *e, const GXState *g, unsigned n,
      * texgens are regular -- so inventing a lowering for it would be
      * untestable code on a path nothing takes. */
     if (type == 2 || type == 3) {
-        unsigned chan = type - 2u, src = chan ? VP_IN_COL1 : VP_IN_COL0;
+        unsigned chan = type - 2u;
         vp_emit_vec(e, VP_VEC_MOV, XR_TCRES, 0, VP_MASK_X | VP_MASK_Y, 0,
-                    (kept & (1u << chan)) ? vp_temp(XR_CHAN(chan)) : vp_input(src),
+                    (kept & (1u << chan)) ? vp_temp(XR_CHAN(chan)) : colour_in(chan),
                     vp_none(), vp_none());
         emit_set_one(e, XR_TCRES, VP_MASK_Z | VP_MASK_W);
         vp_emit_vec(e, VP_VEC_MOV, VP_OUT_TEX(n), 1, VP_MASK_ALL, 0,
@@ -831,6 +835,12 @@ int xf_generate(const GXState *g, VPEmitter *e, XFProgramInfo *info)
     } else if (g_xf_pair) {
         const VPSrc which = vp_input(VP_IN_TEX(TEV_CARRY_COORD));
         const unsigned xyz = VP_MASK_X | VP_MASK_Y | VP_MASK_Z;
+        if (g_xf_pair == 2u) {
+            vp_emit_vec(e, VP_VEC_MAD, XR_FEW, 0, VP_MASK_ALL, 0, vp_swizzle(which, 2, 2, 2, 2),
+                        vp_swizzle(vp_const(XF_CONST_FEW_K), 0, 0, 0, 0), vp_swizzle(vp_const(XF_CONST_FEW_K), 1, 1, 1, 1));
+            vp_emit_vec(e, VP_VEC_ARL, 0, 0, VP_MASK_ALL, 0, vp_temp(XR_FEW), vp_none(), vp_none());
+            vp_emit_vec(e, VP_VEC_MOV, XR_FEW, 0, VP_MASK_ALL, 0, vp_const_rel(XF_CONST_FEW, 0, 0), vp_none(), vp_none());
+        }
         emit_transform3(e, XR_NRM, vp_temp(XR_TMP), XF_CONST_POSMTX, 3);
         emit_transform3(e, XR_TMP2, vp_temp(XR_TMP), XF_CONST_NRMMTX, 3);
         vp_emit_vec(e, VP_VEC_MUL, XR_POS, 0, xyz, 0, vp_temp(XR_NRM), vp_swizzle(which, 0, 0, 0, 0), vp_none());
@@ -907,7 +917,7 @@ int xf_generate(const GXState *g, VPEmitter *e, XFProgramInfo *info)
             /* Channels exist but the lighting group is off: pass the vertex
              * colour through, which is the debug-mask semantic the tests pin. */
             vp_emit_vec(e, VP_VEC_MOV, VP_OUT_COL0, 1, VP_MASK_ALL, 0,
-                        vp_input(VP_IN_COL0), vp_none(), vp_none());
+                        colour_in(0), vp_none(), vp_none());
         }
         if (colors >= 2)
             vp_emit_vec(e, VP_VEC_MOV, VP_OUT_COL1, 1, VP_MASK_ALL, 0,

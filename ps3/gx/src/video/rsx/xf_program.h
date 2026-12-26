@@ -107,6 +107,11 @@
                            *   +2 (tex6, tex7, -, -)       -> A0, reloaded     */
 #define XFM_END     285
 
+/* The few colours of a shape that follows two joints (g_xf_pair == 2), and (255, 0.5): from its byte to their row */
+#define XF_CONST_FEW    285   /* 16 rows */
+#define XF_FEW_MAX      16u
+#define XF_CONST_FEW_K  301
+
 /* Offsets that land a relative read on XFM_IDENT. */
 #define XFM_IDENT_POS (XFM_IDENT - XFM_POS)
 #define XFM_IDENT_NRM (XFM_IDENT - XFM_NRM)

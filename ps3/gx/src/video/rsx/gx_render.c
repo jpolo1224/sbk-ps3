@@ -3946,7 +3946,9 @@ static u16 *batch_indices(GXPrimitive p, u32 first, u32 n, u16 *o)
 static u32 rsx_primitive(GXPrimitive p);
 #define GAME_MEMORY_END 0x94000000u                 /* behind it lies the ring the game writes its commands to */
 #ifdef __PS3__
-static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, u8 *joints);
+typedef struct { u8 joint[2]; u8 colours, vat; u32 at; } PairOf;     /* which two joints, how many colours and where the game has them */
+static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, PairOf *pair);
+static void few_colours(const GXState *g, const PairOf *pair);
 #endif
 
 /* ---- Small shapes, each in a place of its own ----------------------------
@@ -4293,7 +4295,7 @@ static void on_draw_impl(void *ctx, const struct GXState *state, GXPrimitive pri
 {
     u32 carried = 0;            /* c0 as it goes along with a small shape */
     u32 pair_off = 0;           /* a kept shape that follows two joints: where, and which (g_xf_pair) */
-    u8 pair_joints[2] = {0, 0};
+    PairOf pair = {{0, 0}, 0, 0, 0};
     const GXState *g = state;
     gcmContextData *c = rsx_context();
     ShaderEntry *sh;
@@ -4659,7 +4661,9 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
         g_xf_pair = !s_run.active && (g->parser.cp.vcd_lo & 1u) && !g_xf_mirror && spu_vtx_active();
         for (k9 = 0; g_xf_pair && k9 < g->xf.num_texgens && k9 < GX_NUM_TEXCOORD; k9++)
             if ((g->xf.mem[0x1040 + k9] >> 7 & 0x1Fu) <= 1u) g_xf_pair = 0;
-        if (g_xf_pair && !kept_single(g, vat, data_addr, vertex_count, vertex_size, &pair_off, pair_joints)) g_xf_pair = 0;
+        if (g_xf_pair && !kept_single(g, vat, data_addr, vertex_count, vertex_size, &pair_off, &pair)) g_xf_pair = 0;
+        pair.vat = (u8)vat;
+        if (g_xf_pair && pair.colours) g_xf_pair = 2;
     }
 #endif
     sh = shaders_for_state(g);
@@ -4947,9 +4951,10 @@ decode_done:
 
         if (g_xf_pair) {
             const vector float none = (vector float){0.0f, 0.0f, 0.0f, 0.0f};
-            const u32 *a = &g->xf.mem[pair_joints[0] * 4u], *b = &g->xf.mem[pair_joints[1] * 4u];
+            const u32 *a = &g->xf.mem[pair.joint[0] * 4u], *b = &g->xf.mem[pair.joint[1] * 4u];
             rsx_vpc_rows(XF_CONST_POSMTX, 3, vld_u(a), vld_u(a + 4), vld_u(a + 8), none);
             rsx_vpc_rows(XF_CONST_NRMMTX, 3, vld_u(b), vld_u(b + 4), vld_u(b + 8), none);
+            if (g_xf_pair == 2) few_colours(g, &pair);
         }
 
         /* Matrix-upload cache: the combined matrix, the texgen matrices and
@@ -5343,6 +5348,8 @@ typedef struct {
     u32 vtot, itot, first_pos;
     u8  first_op, ready, fails, nr;
     u8  joints[2];              /* a shape alone whose corners follow two (g_xf_pair) */
+    u8  colours, many;          /* so few that the draw brings them; or not, and then it is kept with them */
+    u16 colour_low;
     struct { u32 a, len; } r[KEPT_RANGES];
     u32 at[8], word[8];
 } RunKept;
@@ -5369,15 +5376,16 @@ void gx_render_why(char *to, unsigned size, double pictures)
     s_sent_idx = 0;
 }
 
-static u32 kept_sig(const GXCPRegs *cp, unsigned vat)
+static u32 kept_sig(const GXCPRegs *cp, unsigned vat, int less_colour)
 {
     u32 h = 2166136261u, i;
 #define KMIX(v) (h = (h ^ (u32)(v)) * 16777619u, h ^= h >> 13)
+    if (less_colour) KMIX(0xC0u);
     KMIX(vat); KMIX(cp->vcd_lo); KMIX(cp->vcd_hi);
     KMIX(cp->vat_a[vat]); KMIX(cp->vat_b[vat]); KMIX(cp->vat_c[vat]);
     for (i = 0; i < 12u; i++) {
         const u32 m = i < 4u ? cp->vcd_lo >> (9u + 2u * i) & 3u : cp->vcd_hi >> (2u * (i - 4u)) & 3u;
-        if (m >= 2u) { KMIX(cp->array_base[i]); KMIX(cp->array_stride[i]); }
+        if (m >= 2u && !(less_colour && i == 2u)) { KMIX(cp->array_base[i]); KMIX(cp->array_stride[i]); }
     }
 #undef KMIX
     return h;
@@ -5460,21 +5468,29 @@ static int kept_room(RunKept *e, u32 vtot, u32 itot)
 
 /* Which memory the shape is made of: its commands and, for each array, the
  * elements between the lowest and the highest index in them. */
-static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
+/* Where in a corner each of its parts lies. */
+static u32 corner_parts(const SpuVtxJob *j, u32 *off)
 {
-    u32 off[SPU_VTX_MAX_ATTRS], mn[SPU_VTX_MAX_ATTRS], mx[SPU_VTX_MAX_ATTRS];
-    u32 a, at = 0, pos = 0, n, v, i, na = 0;
-    u8 op;
+    u32 a, at = 0;
     for (a = 0; a < j->nattrs && a < SPU_VTX_MAX_ATTRS; a++) {
         const SpuVtxAttr *t = &j->attr[a];
         if (t->kind == SVA_END) break;
-        off[a] = at; mn[a] = 0xFFFFFFFFu; mx[a] = 0; na = a + 1u;
+        off[a] = at;
         if (t->kind == SVA_PNMTXIDX || t->kind == SVA_TEXMTXIDX) at += 1;
         else if (t->mode != SVM_DIRECT) at += t->mode == SVM_IDX8 ? 1u : 2u;
         else if (t->kind == SVA_COL0 || t->kind == SVA_COL1)
             at += t->fmt == SVC_RGB565 || t->fmt == SVC_RGBA4 ? 2u : t->fmt == SVC_RGB8 || t->fmt == SVC_RGBA6 ? 3u : 4u;
         else at += (u32)t->count * (t->fmt <= SVF_S8 ? 1u : t->fmt <= SVF_S16 ? 2u : 4u);
     }
+    return a;
+}
+static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
+{
+    u32 off[SPU_VTX_MAX_ATTRS], mn[SPU_VTX_MAX_ATTRS], mx[SPU_VTX_MAX_ATTRS];
+    u32 a, pos = 0, n, v, i, na;
+    u8 op;
+    na = corner_parts(j, off);
+    for (a = 0; a < na; a++) { mn[a] = 0xFFFFFFFFu; mx[a] = 0; }
     while (run_next(e->cmd, e->bytes, vsize, &pos, &op, &n)) {
         for (a = 0; a < na; a++) {
             const SpuVtxAttr *t = &j->attr[a];
@@ -5493,6 +5509,7 @@ static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
     for (a = 0; a < na; a++) {
         const SpuVtxAttr *t = &j->attr[a];
         if (t->mode == SVM_DIRECT || t->kind == SVA_PNMTXIDX || t->kind == SVA_TEXMTXIDX || mn[a] > mx[a]) continue;
+        if (e->colours && t->kind == SVA_COL0) continue;        /* the draw brings them */
         e->r[e->nr].a = (u32)t->array_ea + mn[a] * t->stride;
         e->r[e->nr++].len = (mx[a] - mn[a] + 1u) * t->stride;
     }
@@ -5516,15 +5533,48 @@ static void kept_begin(void)
  * dozen times: the same list each time behind another matrix, and what is converted does not depend on that. 0: it is
  * not kept, and goes the usual way. */
 u64 g_kept_single;
-static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, u8 *joints)
+static void pair_say(const RunKept *e, const GXState *g, PairOf *pair)
+{
+    pair->joint[0] = e->joints[0]; pair->joint[1] = e->joints[1];
+    pair->colours = e->colours;
+    pair->at = (u32)g->parser.cp.array_base[2] + (u32)e->colour_low * g->parser.cp.array_stride[2];
+}
+/* The colours as they are now, for the vertex program to choose from. */
+static void few_colours(const GXState *g, const PairOf *pair)
+{
+    const vector float k = (vector float){1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
+    const vector float zero = (vector float){0.0f, 0.0f, 0.0f, 0.0f};
+    const vector unsigned char none = vec_splat_u8(0);
+    const vector unsigned int solid = (vector unsigned int){255u, 255u, 255u, 255u};
+    const int no_alpha = (g->parser.cp.vat_a[pair->vat] >> 14 & 7u) == GX_CLR_RGBX8;
+    const u32 stride = g->parser.cp.array_stride[2];
+    u32 i, m;
+    rsx_vpc_rows(XF_CONST_FEW_K, 1, (vector float){255.0f, 0.5f, 0.0f, 0.0f}, zero, zero, zero);
+    for (i = 0; i < pair->colours; i += 4u) {
+        union { u32 u[4]; vector unsigned int v; } c;
+        vector unsigned char b;
+        vector unsigned short h, l;
+        for (m = 0; m < 4u; m++) c.u[m] = i + m < pair->colours ? mem_read32(pair->at + (i + m) * stride) : 0u;
+        b = (vector unsigned char)(no_alpha ? vec_or(c.v, solid) : c.v);
+        h = (vector unsigned short)vec_mergeh(none, b); l = (vector unsigned short)vec_mergel(none, b);
+#define ROW(f, x) vec_madd(vec_ctf((vector unsigned int)f((vector unsigned short)none, x), 0), k, zero)
+        rsx_vpc_rows(XF_CONST_FEW + i, pair->colours - i < 4u ? pair->colours - i : 4u, ROW(vec_mergeh, h), ROW(vec_mergel, h), ROW(vec_mergeh, l), ROW(vec_mergel, l));
+#undef ROW
+    }
+}
+static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, PairOf *pair)
 {
     extern int spu_vtx_submit(const SpuVtxJob *j);
     const u32 cmd = data_addr - 3u, bytes = 3u + n * vsize;
     SpuVtxJob job;
     RunKept *e;
+    int few;
     if (data_addr >= GAME_MEMORY_END || !n || n > SPU_VTX_MAX_VERTS) return 0;
     kept_begin();
-    e = kept_find(cmd, bytes, kept_sig(&g->parser.cp, vat));
+    few = pair && (g->parser.cp.vcd_lo >> 13 & 3u) >= 2u && g->parser.cp.array_stride[2] &&
+          ((g->parser.cp.vat_a[vat] >> 14 & 7u) == GX_CLR_RGBA8 || (g->parser.cp.vat_a[vat] >> 14 & 7u) == GX_CLR_RGBX8);
+    e = kept_find(cmd, bytes, kept_sig(&g->parser.cp, vat, few));
+    if (e && e->many) { few = 0; e = kept_find(cmd, bytes, kept_sig(&g->parser.cp, vat, 0)); }
     if (!e) return 0;
     if (e->ready && !e->nr && s_kept_looked < KEPT_LOOKED_A_PICTURE && vtx_build_spu_job(&g->parser.cp, vat, data_addr, 1, 0, &job) == 0) {
         s_kept_looked += n;
@@ -5539,12 +5589,12 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
             g_kept_hits++; g_kept_single++;
             s_kept_live += n;
             *io_off = e->io_off;
-            if (joints) { joints[0] = e->joints[0]; joints[1] = e->joints[1]; }
+            if (pair) pair_say(e, g, pair);
             return 1;
         }
     }
     if (!e->ready && ((s32)(s_tex_frame - e->retry) < 0 || s_kept_verts >= KEPT_VERTS_A_PICTURE)) return 0;
-    if (joints) {
+    if (pair) {
         const u8 *p = (const u8 *)mem_ptr(data_addr);
         u32 i;
         if (!p) return 0;
@@ -5555,12 +5605,28 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
             if (e->joints[1] != e->joints[0]) { e->ready = 0; e->retry = s_tex_frame + 600u; return 0; }     /* more than two */
             e->joints[1] = b;
         }
+        e->colours = 0;
+        if (few) {
+            u32 off[SPU_VTX_MAX_ATTRS], na, a, low = 0xFFFFu, high = 0;
+            if (vtx_build_spu_job(&g->parser.cp, vat, data_addr, 1, 0, &job) != 0) return 0;
+            na = corner_parts(&job, off);
+            for (a = 0; a < na && job.attr[a].kind != SVA_COL0; a++) ;
+            if (a == na || job.attr[a].mode == SVM_DIRECT) return 0;
+            for (i = 0; i < n; i++) {
+                const u8 *q = p + i * vsize + off[a];
+                const u32 x = job.attr[a].mode == SVM_IDX8 ? q[0] : (u32)q[0] << 8 | q[1];
+                if (x < low) low = x;
+                if (x > high) high = x;
+            }
+            if (high - low >= XF_FEW_MAX) { e->many = 1; return 0; }      /* the next picture keeps it with its colours */
+            e->colours = (u8)(high - low + 1u); e->colour_low = (u16)low;
+        }
     }
     if (!kept_room(e, n, 0)) return 0;
     e->ready = 0;
     e->seq = dirty_seq();                   /* before anyone reads the memory */
     if (vtx_build_spu_job(&g->parser.cp, vat, data_addr, n, (u64)(uintptr_t)e->dst, &job) != 0 ||
-        (joints && (job.flags |= SPU_JOB_PAIR, job.pair_first = e->joints[0], 0)) || spu_vtx_submit(&job) != 0) {
+        (pair && (job.flags |= e->colours ? SPU_JOB_PAIR | SPU_JOB_FEW_COLOURS : SPU_JOB_PAIR, job.pair_first = e->joints[0] | (u32)e->colour_low << 16, 0)) || spu_vtx_submit(&job) != 0) {
         e->retry = s_tex_frame + 600u;
         return 0;
     }
@@ -5573,7 +5639,7 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
     e->ready = 1;
     g_kept_made++;
     *io_off = e->io_off;
-    if (joints) { joints[0] = e->joints[0]; joints[1] = e->joints[1]; }
+    if (pair) pair_say(e, g, pair);
     return 1;
 }
 #endif
@@ -5604,7 +5670,7 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     if (prims < 2)
         goto singly;                        /* it may stay converted too: kept_single */
     kept_begin();
-    if (!(g->parser.cp.vcd_lo & 1u) && (why = WHY_NO_PLACE, kept = kept_find(cmd_addr, cmd_bytes, kept_sig(&g->parser.cp, vat))) != NULL) {
+    if (!(g->parser.cp.vcd_lo & 1u) && (why = WHY_NO_PLACE, kept = kept_find(cmd_addr, cmd_bytes, kept_sig(&g->parser.cp, vat, 0))) != NULL) {
         if (kept->ready && !kept->nr && s_kept_looked < KEPT_LOOKED_A_PICTURE &&
             vtx_build_spu_job(&g->parser.cp, vat, cmd_addr + kept->first_pos + 3u, 1, 0, &job) == 0) {
             s_kept_looked += kept->vtot;

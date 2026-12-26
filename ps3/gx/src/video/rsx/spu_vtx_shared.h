@@ -109,6 +109,10 @@ typedef struct {
 #define SPU_JOB_PAIR 0x0004u
 #define SPU_PAIR_FIRST  0xFF000000u
 #define SPU_PAIR_SECOND 0x00FF0000u
+/* With SPU_JOB_PAIR: the third byte says which of the shape's few colours the corner has, and the draw brings them.
+ * pair_first is then the first joint | the lowest colour index << 16. */
+#define SPU_JOB_FEW_COLOURS 0x0008u
+#define SPU_PAIR_COLOUR(k) ((unsigned)(k) << 8)
 #define SPU_RUN_MAX_VERTS  4096u
 #define SPU_RUN_MAX_IDX    8192u
 #define SPU_RUN_MAX_BYTES  (60u * 1024u)

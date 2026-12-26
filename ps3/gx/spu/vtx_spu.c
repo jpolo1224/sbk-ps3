@@ -720,14 +720,27 @@ static void walk_indices(unsigned n)
 }
 
 /* Which of its two joints a corner follows, for the RSX. */
-static void say_joint(vec_float4 *o, unsigned n, uint32_t first)
+static void say_joint(vec_float4 *o, unsigned n, uint32_t first, unsigned few)
 {
-    unsigned v;
+    const unsigned low = first >> 16;
+    vec_float4 *const o0 = o;
+    unsigned v, a;
     if (plan_joint < 0) return;
+    first &= 63u;
     if (rec_off > (unsigned)plan_joint || (unsigned)plan_joint >= rec_off + 16u) load_records((unsigned)plan_joint, n);
     for (v = 0; v < n; v++, o += 4) {
         const unsigned i = spu_extract(rec[v], (unsigned)plan_joint - rec_off) & 63u;
         o[1] = (vec_float4)spu_insert(i == first ? SPU_PAIR_FIRST : SPU_PAIR_SECOND, (vec_uint4)o[1], 3);
+    }
+    if (!few) return;
+    for (a = 0; a < plan_n; a++) {
+        const unsigned at = plan[a].soff + (plan[a].mode == SVM_IDX8 ? 0u : 1u);        /* its low byte: they are 16 at most */
+        if (plan[a].slot != 2) continue;
+        if (rec_off > at || at >= rec_off + 16u) load_records(at, n);
+        for (v = 0, o = o0; v < n; v++, o += 4) {
+            const unsigned k = (spu_extract(rec[v], at - rec_off) - low) & 255u;
+            o[1] = (vec_float4)spu_insert(spu_extract((vec_uint4)o[1], 3) | SPU_PAIR_COLOUR(k), (vec_uint4)o[1], 3);
+        }
     }
 }
 
@@ -756,7 +769,7 @@ static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
     if (!(have & 2u)) fill(o + 1, n, ((vec_float4){0.0f, 0.0f, 1.0f, 0.0f}));
     if (!(have & 24u)) fill(o + 2, n, (vec_float4)none);
     if (!(have & 96u)) fill(o + 3, n, (vec_float4)none);
-    if (j->flags & SPU_JOB_PAIR) say_joint(o, n, j->pair_first);
+    if (j->flags & SPU_JOB_PAIR) say_joint(o, n, j->pair_first, j->flags & SPU_JOB_FEW_COLOURS);
     else if (plan_joint >= 0) skin(o, n, (have & 2u) != 0);
 }
 
