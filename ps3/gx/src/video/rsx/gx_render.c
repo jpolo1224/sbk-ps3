@@ -4922,10 +4922,10 @@ static void run_singly(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
  * past both, a fresh conversion about once a second. A shape that keeps
  * changing is left alone for longer each time. Jointed shapes are never kept:
  * their corners depend on the matrices. */
-#define KEPT_MAX    2048u
+#define KEPT_MAX    4096u
 #define KEPT_PROBES 8u
 #define KEPT_RANGES (SPU_VTX_MAX_ATTRS + 1u)
-#define KEPT_VERTS_A_PICTURE 8192u
+#define KEPT_VERTS_A_PICTURE 16384u
 typedef struct {
     u32 cmd, bytes, sig;        /* cmd 0: free */
     u32 used, made, retry, seq;
