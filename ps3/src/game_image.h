@@ -1,0 +1,47 @@
+// The game's code files as the Wii has them in memory: main.dol from the player's disc.
+// The same code runs on the PS3 and in the tools on a computer.
+#pragma once
+#include <cstdint>
+#include <cstddef>
+
+namespace game {
+constexpr uint32_t MEM1 = 0x80000000u, IMAGE_END = 0x80830000u;  // everything the files fill lies in this range
+
+struct Range { uint32_t from, to; };
+// USA, revision 0
+constexpr uint32_t ENTRY = 0x80006124u, SDA = 0x808066C0u, SDA2 = 0x8080DA60u;
+// What r13 holds on the PS3. The game's own value leaves no free place in its reach for what our code and the game's share
+// (tools/lift/lift.h), so ours is this much further on, and every use of r13 is moved back by as much.
+constexpr uint32_t R13 = 0x80809400u;
+// what the start code copies and clears: a table that lies among the code, and has to stay as it is
+constexpr Range START_TABLE = {0x80006420u, 0x800064E0u};
+// The Wii's processor can turn part of its cache into 16 KB of memory at 0xE0000000. This game only turns it off.
+constexpr uint32_t LOCKED_CACHE = 0x93FF0000u, WII_LOCKED_CACHE = 0xE0000000u;
+constexpr Range LOCKED_CACHE_USERS[] = {{0, 0}};
+// The game wipes the unused part of its main stack when it sets up threads. The shared block lies at the bottom of that
+// stack, so the stack ends above it: the place that makes the address, and the new end.
+constexpr uint32_t STACK_END_AT = 0x8054445Cu, STACK_END = 0x80811400u, WII_STACK_END = 0x80810628u;
+// Runs a function with the processor's address translation off, only to set that translation up: it returns at once.
+constexpr uint32_t REAL_MODE = 0x805426D0u;
+
+// Functions of the game's that run as they are unless something waits for the game (the shared block's PEND): then ours is
+// called instead (kernel.cpp).
+constexpr uint32_t SOFT[] = {0x80541740u, 0x80541754u};
+// Places inside functions that our code enters
+constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u};
+
+struct Image {
+    uint8_t* mem;          // stands for MEM1
+    Range code[8]; int codes = 0;
+    Range bss[8]; int bsses = 0;
+    // called for every word a module's relocations fill with an address
+    void (*pointer)(void* user, uint32_t at, uint32_t value) = nullptr; void* user = nullptr;
+    const char* error = nullptr;
+};
+inline uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+inline uint32_t be16(const uint8_t* p) { return uint32_t(p[0]) << 8 | p[1]; }
+inline void put32(uint8_t* p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+inline void put16(uint8_t* p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
+
+bool load_dol(Image& im, const uint8_t* dol, size_t n);
+}
