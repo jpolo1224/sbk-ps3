@@ -2932,10 +2932,10 @@ static void light_report(const GXState *g)
         const BPTevStage *s = &bp->tev[i];
         const BPTexture *t = &bp->tex[s->tex_map & 7u];
         const EfbCopyTarget *ct = s->tex_enable ? efb_copy_find(t->address, t->width, t->height, t->format) : NULL;
-        LOG_INFO(LOG_CORE, "  stage %u c=%06x a=%06x ras=%u k=%u,%u ind=%06x tex=%d coord=%u %08x %ux%u fmt=%u copy=%d", i,
+        LOG_INFO(LOG_CORE, "  stage %u c=%06x a=%06x ras=%u k=%u,%u ind=%06x tex=%d coord=%u %08x %ux%u fmt=%u mode=%08x/%08x copy=%d", i,
                  s->color_env, s->alpha_env, (unsigned)s->ras_channel, (unsigned)s->konst_color, (unsigned)s->konst_alpha,
                  (unsigned)bp->tevind[i].raw, s->tex_enable ? (int)(s->tex_map & 7u) : -1, (unsigned)s->tex_coord,
-                 (unsigned)t->address, (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, ct != NULL);
+                 (unsigned)t->address, (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, t->mode0, t->mode1, ct != NULL);
         if (s->tex_enable && t->height == 4 && t->width == 64) {
             /* a brightness strip: its bytes, and what we made of them */
             char a[140]; unsigned p, m = 0; TexEntry *e = NULL;
