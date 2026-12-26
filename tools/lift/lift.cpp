@@ -158,6 +158,7 @@ void Lift::run() {
     for (int k = 0; k < N; k++) {
         if (ins[k].w >> 16 == 0x4086u) for (int q = 1; q <= 16 && k + q < N; q++) { D i(ins[k + q].w); if (i.op == 54 && i.a == 1 && i.d >= 1 && i.d <= 8) maybe[k + q] = 1; }
         if (target[k] < 0 || !(ins[k].w & 1)) continue;
+        if (hle.count(ins[target[k]].at)) { quiet[target[k]] = 1; continue; }  // ours give every register back (glue.S)
         for (int q = target[k], n = 0; n < 64 && q < N; q++, n++) { const u32 w = ins[q].w; D i(w); if (w == 0x4E800020u) { quiet[target[k]] = 1; quiet[q] = 2; break; } if (i.op == 18 || i.op == 16 || i.op == 17 || i.op == 19 || (f_writes(w) && !save[q]) || hle.count(ins[q].at)) break; }
     }
     // where a jump through a table can go: the places in the same function that are reached from elsewhere (or another
@@ -189,7 +190,7 @@ void Lift::run() {
     // after it without setting it again: only a function that sets formats for its caller changes them. A call through a
     // register says nothing, but the game counts on its own formats there all the same.
     vector<uint8_t> sets(N, 0);
-    for (bool more = true; more;) { more = false; for (int k = N - 1; k >= 0; k--) { const u32 w = ins[k].w; D i(w); uint8_t v = sets[k];
+    for (bool more = true; more;) { more = false; for (int k = N - 1; k >= 0; k--) { if (hle.count(ins[k].at)) continue;  /* ours leave the formats alone */ const u32 w = ins[k].w; D i(w); uint8_t v = sets[k];
         if (i.op == 31 && i.x == 467) { const int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n >= 912 && n < 920) v |= 1 << (n - 912); }
         const bool link = w & 1, reg = i.op == 19 && (i.x == 16 || i.x == 528 || i.x == 50), always = i.op == 18 || ((i.op == 16 || reg) && (i.d & 20) == 20);
         if ((i.op == 18 || i.op == 16) && target[k] >= 0) v |= sets[target[k]];

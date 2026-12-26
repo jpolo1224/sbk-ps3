@@ -10,7 +10,7 @@ one() { n=${1##*/ps3/}; o=$O/o/${n//\//_}.o
     *.S) $AS -mcpu=cell -Wa,-mregnames -c "$1" -o "$o" 2> "$o.err";;
     */ps3/gx/*) $AS -std=gnu11 -mcpu=cell -mhard-float -maltivec -mabi=altivec -mminimal-toc -O3 -fcommon -fno-strict-aliasing -D__PS3__ -DNDEBUG -DLOG_LEVEL_COMPILED=3 -I"$R/ps3/gx" $I -w -c "$1" -o "$o" 2> "$o.err";;
     *.c) $AS -O2 -mcpu=cell -w -include $R/ps3/compat/ps3compat.h -I"$R/ps3/compat" $I -c "$1" -o "$o" 2> "$o.err";;
-    *) $CXX -std=gnu++20 -O2 -g1 -w -mcpu=cell -maltivec -mabi=altivec -mminimal-toc -fno-strict-aliasing -fwrapv -ffp-contract=off -ffunction-sections -fdata-sections -DNDEBUG -D__PS3__ -I"$R/ps3/src" $I -c "$1" -o "$o" 2> "$o.err";;
+    *) $CXX -std=gnu++20 -O2 -g1 -w -mcpu=cell -maltivec -mabi=altivec -mminimal-toc -fno-strict-aliasing -fwrapv -ffp-contract=off -ffunction-sections -fdata-sections -DNDEBUG -D__PS3__ -I"$R/ps3/src" -I"$R/ps3/compat" $I -c "$1" -o "$o" 2> "$o.err";;
   esac && echo "OK $n" || { echo "FAIL $n"; grep -m12 -E "rror:" "$o.err"; }; }
 export -f one
 xargs -P "$(nproc)" -I{} bash -c 'one {}' < "$O/part" | tee "$O/result" | grep -v ^OK
