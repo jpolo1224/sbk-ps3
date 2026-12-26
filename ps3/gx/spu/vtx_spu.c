@@ -570,7 +570,7 @@ static void plan_job(const SpuVtxJob *j)
         PlanAttr *pa = &plan[plan_n];
         const unsigned kind = at->kind;
         if (kind == SVA_PNMTXIDX || kind == SVA_TEXMTXIDX) {
-            if (kind == SVA_PNMTXIDX && j->skin_ea) plan_joint = (int)off;
+            if (kind == SVA_PNMTXIDX && (j->skin_ea || (j->flags & SPU_JOB_PAIR))) plan_joint = (int)off;
             off += 1u;
             continue;
         }
@@ -719,6 +719,18 @@ static void walk_indices(unsigned n)
             read_indices(idx_of[plan[a].slot], plan[a].soff, plan[a].mode, n, &s_low[plan[a].slot], &s_high[plan[a].slot]);
 }
 
+/* Which of its two joints a corner follows, for the RSX. */
+static void say_joint(vec_float4 *o, unsigned n, uint32_t first)
+{
+    unsigned v;
+    if (plan_joint < 0) return;
+    if (rec_off > (unsigned)plan_joint || (unsigned)plan_joint >= rec_off + 16u) load_records((unsigned)plan_joint, n);
+    for (v = 0; v < n; v++, o += 4) {
+        const unsigned i = spu_extract(rec[v], (unsigned)plan_joint - rec_off) & 63u;
+        o[1] = (vec_float4)spu_insert(i == first ? SPU_PAIR_FIRST : SPU_PAIR_SECOND, (vec_uint4)o[1], 3);
+    }
+}
+
 static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
 {
     const unsigned eights = (n + 7u) / 8u;
@@ -744,7 +756,8 @@ static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
     if (!(have & 2u)) fill(o + 1, n, ((vec_float4){0.0f, 0.0f, 1.0f, 0.0f}));
     if (!(have & 24u)) fill(o + 2, n, (vec_float4)none);
     if (!(have & 96u)) fill(o + 3, n, (vec_float4)none);
-    if (plan_joint >= 0) skin(o, n, (have & 2u) != 0);
+    if (j->flags & SPU_JOB_PAIR) say_joint(o, n, j->pair_first);
+    else if (plan_joint >= 0) skin(o, n, (have & 2u) != 0);
 }
 
 static void run_job(const SpuVtxJob *j)

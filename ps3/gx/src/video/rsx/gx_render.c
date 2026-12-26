@@ -3001,7 +3001,7 @@ static void light_report(const GXState *g)
                      (unsigned)bp->ind_mtx[i].scale, (unsigned)bp->ind_stage[0].map);
 }
 
-extern unsigned g_xf_mat_carry;             /* xf_program.c */
+extern unsigned g_xf_mat_carry, g_xf_pair;  /* xf_program.c */
 extern int xf_can_carry_mat(const GXState *g);
 
 static ShaderEntry *shaders_for_state_impl(const GXState *g)
@@ -3028,9 +3028,9 @@ static ShaderEntry *shaders_for_state_impl(const GXState *g)
      * do change the program) are compared too. */
     {
         extern unsigned g_tev_intensity_maps;
-        static unsigned last_imaps, last_carry, last_mat;
+        static unsigned last_imaps, last_carry, last_mat, last_two;
         if (pair_valid && last_prog == g_prog_generation &&
-            last_imaps == g_tev_intensity_maps && last_carry == g_tev_carry && last_mat == g_xf_mat_carry) {
+            last_imaps == g_tev_intensity_maps && last_carry == g_tev_carry && last_mat == g_xf_mat_carry && last_two == g_xf_pair) {
             g_gx_render.program_hits++;
             return &pair;
         }
@@ -3038,6 +3038,7 @@ static ShaderEntry *shaders_for_state_impl(const GXState *g)
         last_imaps = g_tev_intensity_maps;
         last_carry = g_tev_carry;
         last_mat = g_xf_mat_carry;
+        last_two = g_xf_pair;
         pair_valid = 0;
     }
 
@@ -3842,6 +3843,7 @@ u64 g_batch_draws, g_batch_joined;
 static struct {
     int open;
     int spu;                    /* vertices in the SPU arena (main memory)  */
+    int alone;                  /* what follows is not of its kind (g_xf_pair) */
     int mat; u32 mat_gen;       /* the channel's colour goes with the corners (g_xf_mat_carry) */
     int small;                  /* and put in their place here (small_put)  */
     int carry;                  /* with colour register c0 in the corners   */
@@ -3944,7 +3946,7 @@ static u16 *batch_indices(GXPrimitive p, u32 first, u32 n, u16 *o)
 static u32 rsx_primitive(GXPrimitive p);
 #define GAME_MEMORY_END 0x94000000u                 /* behind it lies the ring the game writes its commands to */
 #ifdef __PS3__
-static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off);
+static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, u8 *joints);
 #endif
 
 /* ---- Small shapes, each in a place of its own ----------------------------
@@ -3958,6 +3960,7 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
 #define SMALL_CORNERS 12u
 typedef struct { u8 kind, mode, fmt, pick; u16 off, stride; const u8 *base; vector float scale; } SmallAttr;
 static struct { int valid, ok; u32 cp_gen; unsigned vat, n; SmallAttr a[SPU_VTX_MAX_ATTRS]; } s_small;
+u64 g_pair_draws;                       /* shapes alone that follow two joints, placed by the RSX */
 u64 g_small_joined, g_small_begun, g_small_cut[6];
 u64 g_small_no[2][5];                      /* small shapes that go to an SPU after all, out of a list and out of the ring: what they are, their joints, texture places from corners, from directions, format */
 struct { u32 at, n; } g_small_xf[24];      /* the matrix memory whose change ended a shared draw, for the log */
@@ -4092,6 +4095,7 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
 {
     extern u32 g_bp_generation, g_xf_generation, g_cp_generation, g_xf_rest_generation;
     s_batch.small       = small;
+    s_batch.alone       = (int)g_xf_pair;
     s_batch.carry       = small && g_tev_carry;
     s_batch.mat         = small && g_xf_mat_carry;
     { extern u32 g_xf_mat_generation; s_batch.mat_gen = g_xf_mat_generation; }
@@ -4123,7 +4127,7 @@ static int batch_append(const GXState *g, GXPrimitive prim, unsigned vat,
     u8 key[9];
     u32 first, need, carried = 0;
 
-    if (!s_batch.open)
+    if (!s_batch.open || s_batch.alone)
         return 0;
     if (s_batch.small) {
         /* The matrix that places it may be another one. */
@@ -4288,6 +4292,8 @@ static void on_draw_impl(void *ctx, const struct GXState *state, GXPrimitive pri
                          u32 vertex_size)
 {
     u32 carried = 0;            /* c0 as it goes along with a small shape */
+    u32 pair_off = 0;           /* a kept shape that follows two joints: where, and which (g_xf_pair) */
+    u8 pair_joints[2] = {0, 0};
     const GXState *g = state;
     gcmContextData *c = rsx_context();
     ShaderEntry *sh;
@@ -4646,7 +4652,21 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
         g_tev_carry = may && tev_carried_value(&g->bp, &carried) && tev_can_carry(&g->bp) && small_format(g, vat, data_addr, vertex_size);
         g_xf_mat_carry = may && xf_can_carry_mat(g) && small_format(g, vat, data_addr, vertex_size);
     }
+#ifdef __PS3__
+    {   /* a shape that follows two joints: what is kept does not depend on where they are */
+        extern int spu_vtx_active(void);
+        unsigned k9;
+        g_xf_pair = !s_run.active && (g->parser.cp.vcd_lo & 1u) && !g_xf_mirror && spu_vtx_active();
+        for (k9 = 0; g_xf_pair && k9 < g->xf.num_texgens && k9 < GX_NUM_TEXCOORD; k9++)
+            if ((g->xf.mem[0x1040 + k9] >> 7 & 0x1Fu) <= 1u) g_xf_pair = 0;
+        if (g_xf_pair && !kept_single(g, vat, data_addr, vertex_count, vertex_size, &pair_off, pair_joints)) g_xf_pair = 0;
+    }
+#endif
     sh = shaders_for_state(g);
+    if (sh && g_xf_pair && sh->xinfo->uses_posmtx) {        /* lit: its normals want the matrices' places */
+        g_xf_pair = 0;
+        sh = shaders_for_state(g);
+    }
     if (sh && (g_tev_carry || g_xf_mat_carry) && !small_fits(g, sh->xinfo, prim, vertex_count)) {
         g_tev_carry = g_xf_mat_carry = 0;
         sh = shaders_for_state(g);
@@ -4748,6 +4768,19 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
             spu_draw_active = 1;
             goto decode_done;
         }
+        if (g_xf_pair) {
+            u32 mp = data_addr + 1u;
+            unsigned k9;
+            for (k9 = 0; k9 < GX_NUM_TEXCOORD; k9++)
+                if ((g->parser.cp.vcd_lo >> (1 + k9)) & 1u)
+                    texmtx_idx[k9] = mem_read8(mp++) & 0x3Fu;
+            posmtx_idx = 0xFFu;             /* PROJ is the projection alone */
+            spu_draw_io_off = pair_off;
+            s_spu_dst = NULL;
+            spu_draw_active = 1;
+            g_pair_draws++;
+            goto decode_done;
+        }
         if (vertex_count <= SMALL_CORNERS && small_fits(g, sh->xinfo, prim, vertex_count) && small_format(g, vat, data_addr, vertex_size)) {
             u32 io_off;
             u8 *dst = spu_vtx_reserve(vertex_count, &io_off);
@@ -4770,7 +4803,7 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
             g_small_no[data_addr >= GAME_MEMORY_END][why]++;
         }
         if (g_tev_carry || g_xf_mat_carry) return;        /* no memory for four corners: there is none for anything */
-        if (!has_pnmtxidx && spu_vtx_active() && kept_single(g, vat, data_addr, vertex_count, vertex_size, &spu_draw_io_off)) {
+        if (!has_pnmtxidx && spu_vtx_active() && kept_single(g, vat, data_addr, vertex_count, vertex_size, &spu_draw_io_off, NULL)) {
             u32 mp = data_addr;
             unsigned k9;
             for (k9 = 0; k9 < GX_NUM_TEXCOORD; k9++)
@@ -4910,6 +4943,13 @@ decode_done:
              * still read the fixed texture-matrix slots: fall through. */
             if (g_gx_state_mask & GX_STATE_TEXGEN)
                 goto matrices_done;
+        }
+
+        if (g_xf_pair) {
+            const vector float none = (vector float){0.0f, 0.0f, 0.0f, 0.0f};
+            const u32 *a = &g->xf.mem[pair_joints[0] * 4u], *b = &g->xf.mem[pair_joints[1] * 4u];
+            rsx_vpc_rows(XF_CONST_POSMTX, 3, vld_u(a), vld_u(a + 4), vld_u(a + 8), none);
+            rsx_vpc_rows(XF_CONST_NRMMTX, 3, vld_u(b), vld_u(b + 4), vld_u(b + 8), none);
         }
 
         /* Matrix-upload cache: the combined matrix, the texgen matrices and
@@ -5302,6 +5342,7 @@ typedef struct {
     u32 io_off, idx_off, room_v, room_i;
     u32 vtot, itot, first_pos;
     u8  first_op, ready, fails, nr;
+    u8  joints[2];              /* a shape alone whose corners follow two (g_xf_pair) */
     struct { u32 a, len; } r[KEPT_RANGES];
     u32 at[8], word[8];
 } RunKept;
@@ -5475,7 +5516,7 @@ static void kept_begin(void)
  * dozen times: the same list each time behind another matrix, and what is converted does not depend on that. 0: it is
  * not kept, and goes the usual way. */
 u64 g_kept_single;
-static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off)
+static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize, u32 *io_off, u8 *joints)
 {
     extern int spu_vtx_submit(const SpuVtxJob *j);
     const u32 cmd = data_addr - 3u, bytes = 3u + n * vsize;
@@ -5498,14 +5539,28 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
             g_kept_hits++; g_kept_single++;
             s_kept_live += n;
             *io_off = e->io_off;
+            if (joints) { joints[0] = e->joints[0]; joints[1] = e->joints[1]; }
             return 1;
         }
     }
     if (!e->ready && ((s32)(s_tex_frame - e->retry) < 0 || s_kept_verts >= KEPT_VERTS_A_PICTURE)) return 0;
+    if (joints) {
+        const u8 *p = (const u8 *)mem_ptr(data_addr);
+        u32 i;
+        if (!p) return 0;
+        e->joints[0] = e->joints[1] = p[0] & 63u;
+        for (i = 1; i < n; i++) {
+            const u8 b = p[i * vsize] & 63u;
+            if (b == e->joints[0] || b == e->joints[1]) continue;
+            if (e->joints[1] != e->joints[0]) { e->ready = 0; e->retry = s_tex_frame + 600u; return 0; }     /* more than two */
+            e->joints[1] = b;
+        }
+    }
     if (!kept_room(e, n, 0)) return 0;
     e->ready = 0;
     e->seq = dirty_seq();                   /* before anyone reads the memory */
-    if (vtx_build_spu_job(&g->parser.cp, vat, data_addr, n, (u64)(uintptr_t)e->dst, &job) != 0 || spu_vtx_submit(&job) != 0) {
+    if (vtx_build_spu_job(&g->parser.cp, vat, data_addr, n, (u64)(uintptr_t)e->dst, &job) != 0 ||
+        (joints && (job.flags |= SPU_JOB_PAIR, job.pair_first = e->joints[0], 0)) || spu_vtx_submit(&job) != 0) {
         e->retry = s_tex_frame + 600u;
         return 0;
     }
@@ -5518,6 +5573,7 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
     e->ready = 1;
     g_kept_made++;
     *io_off = e->io_off;
+    if (joints) { joints[0] = e->joints[0]; joints[1] = e->joints[1]; }
     return 1;
 }
 #endif

@@ -104,6 +104,11 @@ typedef struct {
  * idx_ea. A display list walks many short strips under one material; this is
  * one job and one RSX draw for all of them instead of one each. */
 #define SPU_JOB_RUN  0x0002u
+/* Corners that follow one of TWO joints stay as they are; which of the two goes into the record's last word, and the
+ * RSX places them (xf_program.c, g_xf_pair). `pair_first` is the first joint's index. */
+#define SPU_JOB_PAIR 0x0004u
+#define SPU_PAIR_FIRST  0xFF000000u
+#define SPU_PAIR_SECOND 0x00FF0000u
 #define SPU_RUN_MAX_VERTS  4096u
 #define SPU_RUN_MAX_IDX    8192u
 #define SPU_RUN_MAX_BYTES  (60u * 1024u)
@@ -133,7 +138,7 @@ typedef struct {
     uint32_t idx_first;              /* RUN: index of this job's first vertex
                                       * within the draw (a run is split
                                       * across consumers)                     */
-    uint32_t pad_run;
+    uint32_t pair_first;
 } SpuVtxJob;                         /* 312 + 24 = 336 */
 
 typedef struct {

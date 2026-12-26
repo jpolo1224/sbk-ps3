@@ -352,6 +352,9 @@ int g_xf_show_mode;
 /* The first channel's colour with the corners instead of in a constant: small shapes that differ in it share a draw
  * (gx_render.c). Set before a program is asked for; part of its key. */
 unsigned g_xf_mat_carry;
+/* The corners follow one of two joints each, and the record's last word says which: (1, 0) or (0, 1). The first joint's
+ * matrix is in XF_CONST_POSMTX, the other's in XF_CONST_NRMMTX, so no lights. XF_CONST_PROJ holds the projection alone. */
+unsigned g_xf_pair;
 
 /* Only where that colour is all there is to the channel: from the register, with no light, for colour and alpha alike. */
 int xf_can_carry_mat(const GXState *g)
@@ -621,6 +624,9 @@ static void emit_fog_coord(VPEmitter *e, const GXState *g, int mirror)
          * projection is on its own in XFM_PROJ. */
         at = vp_temp(XR_POS);
         proj = XFM_PROJ;
+    } else if (g_xf_pair) {
+        at = vp_temp(XR_POS);               /* the same, from the two joints */
+        proj = XF_CONST_PROJ;
     } else {
         /* The fetch is 3 components, so the attribute w is 0. The depth and w
          * rows carry the projection's translation in that component; dotting
@@ -822,6 +828,15 @@ int xf_generate(const GXState *g, VPEmitter *e, XFProgramInfo *info)
                              xf_rows_rel(XFM_POS, 0, 0), 3);
         emit_set_one(e, XR_POS, VP_MASK_W);
         emit_transform(e, VP_OUT_POS, 1, vp_temp(XR_POS), XFM_PROJ);
+    } else if (g_xf_pair) {
+        const VPSrc which = vp_input(VP_IN_TEX(TEV_CARRY_COORD));
+        const unsigned xyz = VP_MASK_X | VP_MASK_Y | VP_MASK_Z;
+        emit_transform3(e, XR_NRM, vp_temp(XR_TMP), XF_CONST_POSMTX, 3);
+        emit_transform3(e, XR_TMP2, vp_temp(XR_TMP), XF_CONST_NRMMTX, 3);
+        vp_emit_vec(e, VP_VEC_MUL, XR_POS, 0, xyz, 0, vp_temp(XR_NRM), vp_swizzle(which, 0, 0, 0, 0), vp_none());
+        vp_emit_vec(e, VP_VEC_MAD, XR_POS, 0, xyz, 0, vp_temp(XR_TMP2), vp_swizzle(which, 1, 1, 1, 1), vp_temp(XR_POS));
+        emit_set_one(e, XR_POS, VP_MASK_W);
+        emit_transform(e, VP_OUT_POS, 1, vp_temp(XR_POS), XF_CONST_PROJ);
     } else {
         emit_transform(e, VP_OUT_POS, 1, vp_temp(XR_TMP), XF_CONST_PROJ);
     }
@@ -961,6 +976,7 @@ u64 xf_state_hash(const GXState *g)
     #define MIX(v) do { h ^= (u64)(v); h *= 1099511628211ull; } while (0)
     MIX(g_xf_show_mode);
     MIX(g_tev_carry);
+    MIX(g_xf_pair);
     MIX(g_xf_mirror ? 0x4D4952u : 0u);     /* mirror programs read other rows */
 
     /* Only the shape. The projection and texture matrices live in XF memory and
