@@ -244,6 +244,8 @@ void Lift::run() {
     // ---- second halves held in floats that nobody needs at the time, instead of in memory: a PS3 waits long for
     // something that was only just written. Only within a run of instructions without a jump.
     const bool counting = getenv("LIFT_COUNT") != nullptr;
+    // LIFT_FLOATS=control marks floats at no multiple of 16 instead: many, which shows that the marks work
+    const bool odd_control = getenv("LIFT_FLOATS") && !strcmp(getenv("LIFT_FLOATS"), "control");
     const bool odd_floats = getenv("LIFT_FLOATS") != nullptr, traced = getenv("LIFT_TRACE") != nullptr;
     // LIFT_TRACE names a file with a byte for every 64 bytes of code: whether it ever ran (from the counts); the rest stays small
     static const std::string ran = [] { std::string b; if (const char* n = getenv("LIFT_TRACE")) if (FILE* f = fopen(n, "rb")) { b.resize(1 << 20); b.resize(fread(&b[0], 1, b.size(), f)); fclose(f); } return b; }();
@@ -697,7 +699,7 @@ void Lift::run() {
                     buf.push_back({Df(62, 3, 13, keep), 0, 0});
                     if (by_two) buf.push_back({i.a ? 31u << 26 | 3u << 21 | u32(i.a) << 16 | u32(i.b) << 11 | 266u << 1 : Df(14, 3, i.b, 0), 0, 0});
                     else buf.push_back({Df(14, 3, i.a, pair ? int(w << 20) >> 20 : int16_t(w)), 0, 0});
-                    for (u32 x : {0x786307A0u, Df(15, 2, 13, hi), Df(14, 2, 2, lo), 31u << 26 | 3u << 21 | 2u << 16 | 3u << 11 | 215u << 1, Df(58, 3, 13, keep)}) buf.push_back({x, 0, 0});
+                    for (u32 x : {odd_control ? 0x7863F7A2u : 0x786307A0u, Df(15, 2, 13, hi), Df(14, 2, 2, lo), 31u << 26 | 3u << 21 | 2u << 16 | 3u << 11 | 215u << 1, Df(58, 3, 13, keep)}) buf.push_back({x, 0, 0});
                 }
             }
             for (int q = 1; q < int(sizeof kinds / sizeof *kinds); q++) { auto a = count.find(kinds[q]); auto b = before.find(kinds[q]); int n = (a == count.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second); if (n > 0) add(q, n); }
