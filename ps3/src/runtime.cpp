@@ -131,7 +131,7 @@ void ps3_report_counts(double pictures) {
         std::memset(c, 0, sizeof s_ours);
     }
     // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time
-    static unsigned part; char name[96]; std::snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 40);
+    static unsigned part; char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 40);
     if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(0x81890000u), 1, 0x68000, f); std::fclose(f); std::memset(ram(0x81890000u), 0, 0x68000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
 }
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN, s_from;
