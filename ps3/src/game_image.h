@@ -37,6 +37,11 @@ constexpr uint32_t FAST[] = {0x80004000u, 0x80004050u, 0x8009BFBCu, 0x80560070u,
                              0x8053D410u, 0x8053D440u, 0x8053D470u, 0x8053D49Cu,      // what says that memory has changed
                              0x801DD254u, 0x801DD650u,     // plants in the wind, and their matrices and colours
                              0x800843A8u};   // how far a point is from a path; it takes a float too and gives one back
+// Loops inside functions that ours stand in for: ours is called at `from` with these registers of the game's (31 at most, 0: no
+// more), and the game goes on at `to`, which counts on no register a call may change. They follow FAST in fast.cpp's list
+struct Loop { uint32_t from, to; uint8_t reg[6]; };
+constexpr Loop LOOPS[] = {{0x800860F4u, 0x800861C0u, {29, 4, 5, 30, 31, 0}},      // the least and the most of the last hundred movements of a controller
+                          {0x80086234u, 0x800865E0u, {29, 18, 16, 31, 30, 14}}};  // where they went up and down hard
 constexpr uint32_t CACHE[] = {0x8053D3E4u};   // throws lines of the cache away: the PS3's caches agree with memory by themselves
 constexpr uint32_t ROOT = 0x80376BB4u;  // a square root bit by bit, rounded as the PS3's own instruction does it
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code

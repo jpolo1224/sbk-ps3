@@ -6,7 +6,7 @@
 static vector<uint8_t> M(0x400000);     // 0x80C00000 to 0x81000000
 static uint8_t s_small[0x10000];        // the small data, for the game's space for corners
 static uint8_t s_waves[128];           // the ways the wind goes, which the game's start leaves at 80732D48
-static uint8_t* ram(u32 a) { if (a >= 0x80732D48u && a < 0x80732DC8u) return &s_waves[a - 0x80732D48u]; if (a >> 16 == (game::SDA - 6320) >> 16) return &s_small[a & 0xFFFF]; if (a < 0x80C00000u || a >= 0x81000000u) { printf("outside: %08X\n", a); exit(1); } return &M[a - 0x80C00000u]; }
+static uint8_t* ram(u32 a) { if (a >= 0x80732D48u && a < 0x80732DC8u) return &s_waves[a - 0x80732D48u]; if (a >> 16 == (game::SDA - 6320) >> 16) return &s_small[a & 0xFFFF]; static uint8_t s_far[4]; if (a - (game::SDA - 31164) < 4) return &s_far[a - (game::SDA - 31164)]; if (a < 0x80C00000u || a >= 0x81000000u) { printf("outside: %08X\n", a); exit(1); } return &M[a - 0x80C00000u]; }
 #define FAST_TEST
 typedef u32 VU __attribute__((vector_size(16))); typedef int32_t VI __attribute__((vector_size(16))); typedef float VF __attribute__((vector_size(16)));
 #define vector_unsigned_int VU
@@ -23,6 +23,7 @@ struct Words { uint8_t b[16]; Words(u32 a, u32 b_, u32 c, u32 d) { u32 v[4] = {a
 }
 u32 fast_sway(u32 a, u32 b, u32 c) { return second::fast_sway(a, b, c); } u32 fast_plants(u32 a, u32 b, u32 c) { return second::fast_plants(a, b, c); }
 float fast_path(u32 a, u32 b, u32 c, u32 d, float e) { return second::fast_path(a, b, c, d, e); }
+void fast_reach(u32 a, u32 b, u32 c, u32 d, u32 e) { second::fast_reach(a, b, c, d, e); } void fast_swing(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { second::fast_swing(a, b, c, d, e, f); }
 u32 fast_concat(u32 a, u32 b, u32 c) { return second::fast_concat(a, b, c); } u32 fast_inverse(u32 a, u32 b, u32 c) { return second::fast_inverse(a, b, c); }
 u32 fast_turn(u32 a, u32 b, u32 c) { return second::fast_turn(a, b, c); } u32 fast_skin(u32 a, u32 b, u32 c, u32 d) { return second::fast_skin(a, b, c, d); }
 
@@ -33,9 +34,29 @@ static bool close(Run& R, u32 i, int f) {
     static float worst = 0; const float d = fabsf(fl(g) - fl(o)); if (d > worst) { worst = d; if (d > 1e-3f) printf("  a place or colour %g away: %g and the game's %g\n", d, fl(o), fl(g)); } return d <= 5e-4f;
 }
 
+// The loops of ours (game::LOOPS): the last hundred movements of a controller, made up, through the game's own and through ours
+static int loops_test(Lift& L, int runs) {
+    static vector<u32> none; int bad = 0; long long total = 0, found = 0; constexpr u32 B = 0x80C00000u, TAB = B + 0x100, RING = B + 0x1000, OUT = B + 0x200, WHEN = B + 0x240, LIMITS = B + 0x280;
+    for (int x = 0; x < 2; x++) for (int n = 0; n < runs; n++) {
+        u64 q = mix(n * 7919 + x); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; }; static Run* r; delete r; r = new Run(L, none, 1); Run& R = *r;
+        auto w = [&](u32 a, u32 v) { for (int k = 0; k < 4; k++) R.gm.w[a + k] = *ram(a + k) = uint8_t(v >> (24 - 8 * k)); }; auto num = [&](u32 a, float v) { u32 y; memcpy(&y, &v, 4); w(a, y); };
+        const u32 slot = 4 * rnd(4), at0 = rnd(3) ? rnd(640) : rnd(120); w(TAB + slot, RING); const float swing[4] = {0.02f, 0.5f, 3.f, 1.f}; float size = swing[rnd(4)], v[3] = {}, sp[3] = {}; const bool whole = rnd(3) == 0;
+        for (u32 i = 0; i < 640; i++) { if (rnd(20) == 0) size = swing[rnd(4)]; for (int k = 0; k < 3; k++) { if (rnd(5) == 0) sp[k] = float(int(rnd(2001)) - 1000) * 1e-3f * size; v[k] = v[k] * 0.9f + sp[k]; if (rnd(30) == 0) v[k] = 0; const float y = whole ? roundf(v[k] * 4) / 4 : v[k]; num(RING + 12 * i + 4 * k, rnd(3000) ? y : -y); } }
+        for (int k = 0; k < 3; k++) num(LIMITS + 4 * k, whole ? 0.25f * rnd(8) : rnd(3) ? 0.6f + 0.001f * rnd(1500) : 0.001f * rnd(400)); num(LIMITS + 12, 1); num(game::SDA - 31164, 0.65f);
+        { u32 z = 0; const u32 A = 0x80668944u; for (u32 i = 0; i < 16; i++) R.gm.w[A + i] = L.mem[A + i - game::MEM1]; for (u32 i = 0; i < 4; i++) R.gm.w[game::SDA2 - 29544 + i] = uint8_t(z); }
+        const u32 now = (at0 + 639) % 640; for (int k = 0; k < 6; k++) { u32 y; memcpy(&y, ram(RING + 12 * now + 4 * (k % 3)), 4); if (x == 0) w(OUT + 4 * k, __builtin_bswap32(y)); else w(OUT + 4 * k, 7); w(WHEN + 4 * k, x ? 7 : 0); }
+        for (int i = 0; i < 32; i++) { R.g.r[i] = 0x1000 + i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.ctr = 0; R.g.gk = 0xFF; for (u32& z : R.g.gq) z = 0; R.g.r[1] = 0x80DF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[29] = TAB;
+        if (x == 0) { R.g.r[4] = slot; R.g.r[5] = at0; R.g.r[30] = OUT; R.g.r[31] = WHEN; } else { R.g.r[18] = slot; R.g.r[16] = at0; R.g.r[31] = LIMITS; R.g.r[30] = OUT; R.g.r[14] = WHEN; }
+        u32 pc = game::LOOPS[x].from; long steps = 0; while (pc != game::LOOPS[x].to && steps < 200000) { pc = R.guest(pc); R.gw.clear(); steps++; } total += steps;
+        if (x == 0) fast_reach(TAB, slot, at0, OUT, WHEN); else fast_swing(TAB, slot, at0, LIMITS, OUT, WHEN);
+        for (int k = 0; k < 12; k++) { const u32 a = k < 6 ? OUT + 4 * k : WHEN + 4 * k - 24; u32 g = 0, o = 0; for (int j = 0; j < 4; j++) { g = g << 8 | R.gm.w[a + j]; o = o << 8 | *ram(a + j); } if (k > 5) found += g != 0; if (g != o) { if (bad++ < 9) printf("loop %d run %d: number %d is %08X, the game's %08X\n", x, n, k, o, g); break; } }
+    }
+    printf("loops: %d of %d differ, %lld instructions of the game's, %lld times found\n", bad, 2 * runs, total, found); return bad != 0;
+}
+
 #include "own_test.h"
 int main(int c, char** v) {
-    static Lift L; if (!L.load(v[1])) return 1; L.run(); if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2])); static vector<u32> none;
+    static Lift L; if (!L.load(v[1])) return 1; L.run(); if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2])); if (c > 3 && atoi(v[3]) == 98) return loops_test(L, atoi(v[2])); static vector<u32> none;
     if (c > 3 && atoi(v[3]) == 9) {     // the square root against the instruction
         int bad = 0, n = atoi(v[2]) * 20; for (int k = 0; k < n; k++) {
             u64 q = mix(k * 31 + 7); double x = k == 0 ? 0 : k == 1 ? -0.0 : k == 2 ? 1 : k == 3 ? INFINITY : k == 4 ? NAN : k % 5 == 0 ? double(float(q % 100000) / 7) : k % 5 == 1 ? dbl(q >> 1) : k % 5 == 2 ? dbl(q >> 14) : dbl((q >> 12) | u64(1000 + q % 47) << 52);

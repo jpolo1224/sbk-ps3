@@ -29,8 +29,8 @@ bool Lift::load(const string& disc) {
     if (!game::load_dol(im, dol.data(), dol.size())) { fprintf(stderr, "%s\n", im.error); return false; }
     auto module = rd(disc + "/files/hbm_part.rso"), names = rd(disc + "/files/" + (const char*)&mem[game::MODULE_NAMES - game::MEM1]);
     if (!game::load_module(im, module.data(), module.size(), names.data(), names.size())) { fprintf(stderr, "%s\n", im.error); return false; }
-    // which pieces ran in recorded play: a bit for each instruction of main.dol's code, from tools/often.py
-    if (FILE* f = fopen(getenv("LIFT_OFTEN") ? getenv("LIFT_OFTEN") : "tools/lift/often.bin", "rb")) { uint32_t a = 0x80004000u; for (int c; (c = fgetc(f)) != EOF; a += 32) for (int b = 0; b < 8; b++) if (c >> b & 1) often.insert(a + 4 * b); fclose(f); }
+    // which pieces ran in recorded play: two bits for each instruction of main.dol's code, from tools/often.py
+    if (FILE* f = fopen(getenv("LIFT_OFTEN") ? getenv("LIFT_OFTEN") : "tools/lift/often.bin", "rb")) { uint32_t a = 0x80004000u; for (int c; (c = fgetc(f)) != EOF; a += 16) for (int b = 0; b < 4; b++) if (c >> 2 * b & 3) often[a + 4 * b] = c >> 2 * b & 3; fclose(f); }
     return true;
 }
 
@@ -458,6 +458,10 @@ void Lift::run() {
 
         if (emit && !fast.empty()) {
             auto h = fast.find(pc); if (h != fast.end()) { E(Df(32, 2, 13, ctx::FAST)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800420); note("our small function"); }
+            for (size_t x = 0; x < std::size(game::LOOPS); x++) if (auto& l = game::LOOPS[x]; pc == l.from) {   // no register is given before it is read: they ascend, or lie above r8
+                for (int q = 0; q < 6 && l.reg[q]; q++) { for (int z = 0; z < q; z++) if (l.reg[q] == 3 + z) bad("a loop's registers"); E(clr(3 + q, l.reg[q])); }
+                E(Df(32, 2, 13, ctx::FAST)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * int(std::size(game::FAST) + x))); E(0x4E800421); buf.push_back({0x48000000u, l.to, 1}); note("a loop of ours");
+            }
             for (uint32_t a : game::CACHE) if (pc == a) { E(0x4E800020); note("cache routine"); }
             { auto o = OWN.find(pc); if (o != OWN.end()) { for (u32 x : o->second) E(x); note("ours in its place"); } }
             if (pc == game::ROOT) { E(63u << 26 | 1u << 21 | 1u << 11 | 22u << 1); E(0x4E800020); note("square root"); }
@@ -793,7 +797,7 @@ void Lift::run() {
         struct Way { bool call, leaves, always, pointer; };
         auto way = [&](int k) { D i(ins[k].w); const bool l = ins[k].w & 1, rg = i.op == 19 && (i.x == 16 || i.x == 528), j = i.op == 18 || i.op == 16 || rg; return Way{j && l, rg && !l, j && !l && (i.op == 18 || (i.d & 20) == 20), rg && i.x == 528}; };
         std::function<u32(int)> loses;  // the registers that may be others when the function comes back
-        auto here = [&](int k) -> u32 { const u32 w = ins[k].w, g = g_moves(w, true); D i(w); if (i.op == 46 || i.op == 47 || (i.op == 19 && i.x == 50) || (g_moves(w, false) == ~0u) || toChip[k]) return ALL_; return g & ALL_; };
+        auto here = [&](int k) -> u32 { for (auto& l : game::LOOPS) if (ins[k].at == l.from) return ALL_; const u32 w = ins[k].w, g = g_moves(w, true); D i(w); if (i.op == 46 || i.op == 47 || (i.op == 19 && i.x == 50) || (g_moves(w, false) == ~0u) || toChip[k]) return ALL_; return g & ALL_; };
         loses = [&](int f) -> u32 {
             auto d = done.find(f); if (d != done.end()) return d->second; if (!open.insert(f).second) return ALL_;
             const u32 pc = ins[f].at; u32 all = 0;
@@ -963,13 +967,13 @@ void Lift::run() {
         end(); count["rows in another order"] = int(rows); count["instructions in another place"] = int(moved);
     }
     whole.assign(N, 1); { int most = -1; for (int k = 0; k < N; k++) { for (int q = 0; q < ins[k].n; q++) most = std::max(most, by[ins[k].first + q]); whole[k] = most <= k; } }
-    // ---- places. A piece begins where something jumps to, or where it can. The pieces that ran in recorded play stand in a row,
-    // in the game's order, and the others behind all of them: a PS3 fetches 128 bytes at a time and keeps 32 KB, and half of
+    // ---- places. A piece begins where something jumps to, or where it can. The pieces that ran in much of the recorded play stand
+    // in a row, in the game's order, then those that ran in some of it, and the others behind all of them: a PS3 fetches 128 bytes at a time and keeps 32 KB, and half of
     // what the game's functions consist of hardly ever runs. Where a piece went on into one that is elsewhere now, a jump
     // follows it; a jump over such a piece is turned around, so that what usually happens needs none.
-    struct Piece { int from, to; bool hot; int link; bool turned; }; vector<Piece> pieces;
-    for (int k = 0; k < N; k++) { if (!k || ins[k].leader || ins[k].at != ins[k - 1].at + 4) pieces.push_back({k, k, often.count(ins[k].at) != 0, -1, false}); pieces.back().to = k + 1; }
-    vector<int> row; for (int hot = 1; hot >= 0; hot--) for (int p = 0; p < int(pieces.size()); p++) if (pieces[p].hot == bool(hot)) row.push_back(p);
+    struct Piece { int from, to; int hot, link; bool turned; }; vector<Piece> pieces;
+    for (int k = 0; k < N; k++) { if (!k || ins[k].leader || ins[k].at != ins[k - 1].at + 4) pieces.push_back({k, k, often.count(ins[k].at) ? often[ins[k].at] : 0, -1, false}); pieces.back().to = k + 1; }
+    vector<int> row; for (int hot = 2; hot >= 0; hot--) for (int p = 0; p < int(pieces.size()); p++) if (pieces[p].hot == hot) row.push_back(p);
     for (size_t r = 0; r < row.size(); r++) {
         const int p = row[r]; Piece& P = pieces[p]; const Ins& last = ins[P.to - 1]; if (P.to >= N || ins[P.to].at != last.at + 4 || (r + 1 < row.size() && row[r + 1] == p + 1)) continue;
         Op* o = last.n ? &ops[last.first + last.n - 1] : nullptr; if (o && ((o->kind == 1 && !(o->w & 1)) || o->w == 0x4E800020 || o->w == 0x4E800420)) continue;

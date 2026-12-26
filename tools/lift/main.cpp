@@ -28,6 +28,7 @@ int main(int c, char** v) {
         fclose(f);
     }
     if (c > 3) { int n = 0; for (uint32_t a : game::FAST) l.fast[a] = n++; }
+    for (auto& x : game::LOOPS) { l.entries.insert(x.from); l.entries.insert(x.to); }
     for (uint32_t a : game::WAITS) { l.waits[a] = int(hle.size()); hle.push_back(a); }
     printf("%zu places for functions of ours, %zu not in the code\n", hle.size(), notours.size());
     std::set<uint32_t> ours{game::ENTRY}, inside;

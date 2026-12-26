@@ -23,6 +23,7 @@ const uint32_t s_last[4] __attribute__((aligned(16))) = {0, 0, 0, 0x3F800000u};
 const uint32_t s_minus[4] __attribute__((aligned(16))) = {0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u};
 const uint32_t s_low[4] __attribute__((aligned(16))) = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
 const uint32_t s_one[4] __attribute__((aligned(16))) = {0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u};
+inline VF choose(VF a, VF b, VI m) { return vec_sel(a, b, (vector unsigned int)m); }
 inline VF constant(const uint32_t* p) { return (VF)vec_ld(0, reinterpret_cast<const unsigned int*>(p)); }
 }
 
@@ -458,4 +459,48 @@ float fast_path(uint32_t path, uint32_t point, uint32_t on, uint32_t where, floa
     }
     if (all) for (int32_t i = 0; i < n; i++) piece(i);
     return best > 0.0f ? float(1.0 / root(double(best)) * best) : 0.0f;
+}
+
+// A controller's movements: a ring of 640 times three numbers. The game looks at the last hundred of them in every step, through
+// memory each time, which costs a PS3 more than the sums do.
+// The least and the most of each number, and how long ago that was; `slot`: which controller's, times four
+void fast_reach(uint32_t rings, uint32_t slot, uint32_t next, uint32_t range, uint32_t when) {
+    const uint32_t ring = at(rings + slot); int32_t i = next; VF most = load(range), least = load(range + 12); VI mostAt = (VI)load(when), leastAt = (VI)load(when + 12);
+    const VF one = constant(s_one); VF ago = vec_sub(one, one); VF mostF = vec_ctf(mostAt, 0), leastF = vec_ctf(leastAt, 0);
+    for (int n = 0; n < 100; n++) {
+        if (--i < 0) i = 639;
+        const VF v = load(ring + 12 * i); const VI more = vec_cmpgt(v, most), less = vec_cmpgt(least, v);
+        most = choose(most, v, more); mostF = choose(mostF, ago, more); least = choose(least, v, less); leastF = choose(leastF, ago, less); ago = vec_add(ago, one);
+    }
+    float out[8] __attribute__((aligned(16))); int32_t of[8] __attribute__((aligned(16)));
+    vec_st(most, 0, out); vec_st(least, 16, out); vec_st(vec_cts(mostF, 0), 0, of); vec_st(vec_cts(leastF, 0), 16, of);
+    std::memcpy(ram(range), out, 12); std::memcpy(ram(range + 12), out + 4, 12); std::memcpy(ram(when), of, 12); std::memcpy(ram(when + 12), of + 4, 12);
+}
+
+// Where each number began to rise, or to fall, from beyond a limit and went on for more than a certain way: the first time of
+// each, how high it had been and how long ago. One limit for all three. Nothing begins while all three are within their limits, and that is most of the time.
+void fast_swing(uint32_t rings, uint32_t slot, uint32_t next, uint32_t limits, uint32_t peaks, uint32_t when) {
+    const uint32_t ring = at(rings + slot); const float far = at<float>(game::SDA - 31164); const float most = at<float>(limits); const VF limit = vec_splat(load(limits), 0), below = vec_sub(vec_sub(limit, limit), limit);
+    float peak[6] = {0, 0, 0, 0, 0, 0}, way[3] = {0, 0, 0}; int32_t ago[6] = {0, 0, 0, 0, 0, 0}, since[3] = {0, 0, 0}; int dir[3] = {0, 0, 0}, busy = 0; uint32_t done = 0;
+    int32_t i = next; uint32_t before = 0, now = ring + 12 * i;
+    for (int n = 0; n < 100; n++) {
+        if (--i < 0) i = 639;
+        const uint32_t then = ring + 12 * i; const VF v = load(now);
+        if (busy || vec_any_le(limit, v) || vec_any_le(v, below)) for (int k = 0; k < 3; k++) {
+            const uint32_t up = 1u << k, down = 8u << k; if ((done & (up | down)) == (up | down)) continue;
+            const float here = at<float>(now + 4 * k), there = at<float>(then + 4 * k), d = here - there;
+            if (dir[k]) {
+                const bool on = dir[k] > 0 ? d > 0.0f : d < 0.0f; if (on) { way[k] += d; continue; }
+                const int q = dir[k] > 0 ? k : k + 3; if (__builtin_fabsf(way[k]) > far) { ago[q] = since[k]; peak[q] = way[k] + there; done |= 1u << q; }
+                dir[k] = 0; since[k] = 0; busy--;
+            }
+            if (!before) continue;      // nothing came before the first
+            const float was = at<float>(before + 4 * k) - here;
+            if (d > 0.0f && was < 0.0f && here >= most && !ago[k] && !(done & up)) { way[k] = d; dir[k] = 1; since[k] = n; busy++; }
+            else if (d < 0.0f && was > 0.0f && here <= -most && !ago[k + 3] && !(done & down)) { way[k] = d; dir[k] = -1; since[k] = n; busy++; }
+        }
+        if (done == 63) break;
+        before = now; now = then;
+    }
+    for (int k = 0; k < 6; k++) { at<float>(peaks + 4 * k) = peak[k]; at<uint32_t>(when + 4 * k) = uint32_t(ago[k]); }
 }

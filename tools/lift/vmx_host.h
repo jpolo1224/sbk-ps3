@@ -50,4 +50,5 @@ typedef Be<float> F32;
 inline Hf vec_max(Hf a, Hf b) { Hf r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? a.get(i) : b.get(i)); return r; }
 inline Hf vec_re(Hf a) { return each(a, [](float x) { return 1.0002f / x; }); }     // as rough as the real one
 inline Hi vec_cmpgt(Hf a, Hf b) { Hi r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? -1 : 0); return r; }
+inline Hf vec_sel(Hf a, Hf b, Vec<unsigned> m) { for (int i = 0; i < 16; i++) a.b[i] = a.b[i] & ~m.b[i] | b.b[i] & m.b[i]; return a; }
 inline bool vec_any_le(Hf a, Hf b) { for (int i = 0; i < 4; i++) if (a.get(i) <= b.get(i)) return true; return false; }
