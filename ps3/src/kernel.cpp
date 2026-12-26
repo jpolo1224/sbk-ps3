@@ -2,6 +2,7 @@
 // loading a thread's registers, and interrupts. An interrupt is taken where the game allows it again (OSRestoreInterrupts,
 // OSEnableInterrupts) or where it has nothing to do.
 #include "ps3_runtime.h"
+#include "game_image.h"
 #include "gx_front.h"
 #include <atomic>
 #include <ppu-lv2.h>
@@ -101,6 +102,14 @@ GAME_FUNCTION(0x80544B08, Idle) {
         wait(20000);
         s_idle += ticks() - t;
     }
+}
+bool kernel_waiting(CpuContext& c) {
+    c.pc = host_place(c.pc) + game::WAIT_SKIP;
+    if (take(c, c.pc)) return true;
+    settle(); gx::flush();
+    const uint64_t t = ticks(); wait(500); s_idle += ticks() - t;
+    take(c, c.pc);
+    return true;
 }
 uint64_t kernel_idle() { return s_idle; }
 void kernel_status() {

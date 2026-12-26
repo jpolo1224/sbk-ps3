@@ -122,6 +122,7 @@ void Lift::run() {
     for (auto e = entries.begin(); e != entries.end();) if ((*e >= game::START_TABLE.from && *e < game::START_TABLE.to) || (at(*e) >= 0 && !word(*e))) e = entries.erase(e); else ++e;
     for (auto& h : hle) entries.insert(h.first);
     for (uint32_t a : game::INSIDE) entries.insert(a);
+    for (uint32_t a : game::WAITS) entries.insert(a);
     for (u32 a : entries) if (at(a) >= 0) ins[at(a)].leader = true;
     vector<char> entry(N); for (u32 a : entries) if (at(a) >= 0) entry[at(a)] = 1;
 
@@ -158,7 +159,6 @@ void Lift::run() {
     for (int k = 0; k < N; k++) {
         if (ins[k].w >> 16 == 0x4086u) for (int q = 1; q <= 16 && k + q < N; q++) { D i(ins[k + q].w); if (i.op == 54 && i.a == 1 && i.d >= 1 && i.d <= 8) maybe[k + q] = 1; }
         if (target[k] < 0 || !(ins[k].w & 1)) continue;
-        if (hle.count(ins[target[k]].at)) { quiet[target[k]] = 1; continue; }  // ours give every register back (glue.S)
         for (int q = target[k], n = 0; n < 64 && q < N; q++, n++) { const u32 w = ins[q].w; D i(w); if (w == 0x4E800020u) { quiet[target[k]] = 1; quiet[q] = 2; break; } if (i.op == 18 || i.op == 16 || i.op == 17 || i.op == 19 || (f_writes(w) && !save[q]) || hle.count(ins[q].at)) break; }
     }
     // where a jump through a table can go: the places in the same function that are reached from elsewhere (or another
@@ -181,7 +181,7 @@ void Lift::run() {
         more = false;
         for (int k = N - 1; k >= 0; k--) if (!floats_near[k]) {
             const u32 w = ins[k].w; D i(w); const bool link = w & 1, reg = i.op == 19 && (i.x == 16 || i.x == 528), jump = i.op == 18 || i.op == 16 || reg, always = i.op == 18 || ((i.op == 16 || reg) && (i.d & 20) == 20);
-            bool f = f_reads(w) || f_writes(w) || hle.count(ins[k].at) || i.op == 17 || (i.op == 19 && i.x == 50) || (reg && (link || i.x == 528)) || (jump && !reg && (target[k] < 0 || floats_near[target[k]]));
+            bool f = f_reads(w) || f_writes(w) || i.op == 17 || (i.op == 19 && i.x == 50) || (reg && (link || i.x == 528)) || (jump && !reg && (target[k] < 0 || floats_near[target[k]]));
             if (!(jump && always && !link)) f |= k + 1 >= N || ins[k + 1].at != ins[k].at + 4 || floats_near[k + 1];
             if (f) floats_near[k] = 1, more = true;
         }
@@ -213,7 +213,7 @@ void Lift::run() {
                 else o = i.op == 19 && i.x == 50 ? dark : next;
                 fout[k] = o;
                 u64 r = save[k] ? (i.op >= 60 ? u64(1u << i.d) << 32 : 0) : (!sure && maybe[k] ? 0 : f_reads(w)) | u64(ps1_reads(w) & ~(!sure && i.op == 4 && (i.x & 31) == 10 && i.c == i.d ? 1u << i.d : 0)) << 32, x = save[k] ? (i.op < 60 ? u64(1u << i.d) << 32 : 0) : f_writes(w) | u64(ps1_writes(w)) << 32;
-                u64 v = (o & ~x) | r; if (sure && hle.count(ins[k].at)) v = ARGS | LEFT;
+                u64 v = (o & ~x) | r; /* what ours reads is what the function it stands in for reads */
                 if (v != fin[k]) { fin[k] = v; more = true; }
             }
         }
@@ -331,6 +331,7 @@ void Lift::run() {
         auto lt = [&](int r, int x, int rc) { (void)x; if (rc) E(extsw(2, r, 1)); };
 
         if (emit) { auto h = hle.find(pc); if (h != hle.end()) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function"); }
+            h = waits.find(pc); if (h != waits.end()) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("a loop that waits"); }
             h = soft.find(pc); if (h != soft.end()) { E(Df(32, 2, 13, ctx::PEND)); E(0x2C020000); E(0x41820000 | 20); E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function, when something waits"); } }
 
         if (pc == game::REAL_MODE) { if (w != 0x5463003Eu && w != 0x546300BEu) bad("the switch of the processor's mode is elsewhere"); E(0x4E800020); note("address translation left alone"); }

@@ -25,6 +25,7 @@ struct Lift {
     std::vector<uint8_t> mem;                 // the image, from MEM1
     game::Image im;
     std::set<uint32_t> entries;               // reached from elsewhere: nothing is known about the registers there
+    std::map<uint32_t, int> waits;            // places of a loop where our code is called first
     std::map<uint32_t, int> soft;             // of these, the ones called only when something waits
     std::map<uint32_t, int> hle;              // our own functions, by the game's address
     struct Op { uint32_t w; uint32_t to; uint8_t kind; };  // kind 0: as it is, 1: b/bl, 2: bc

@@ -27,8 +27,13 @@ constexpr uint32_t REAL_MODE = 0x805426D0u;
 // Functions of the game's that run as they are unless something waits for the game (the shared block's PEND): then ours is
 // called instead (kernel.cpp).
 constexpr uint32_t SOFT[] = {0x80541740u, 0x80541754u};
-// Places inside functions that our code enters
-constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u};
+// Places that our code enters: the idle loop, and the handlers for interrupts and the clock
+constexpr uint32_t INSIDE[] = {0x80544B08u, 0x80544B14u, 0x80541BBCu, 0x8053C7B0u};
+
+// Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code
+// first (kernel.cpp: Waiting), where interrupts are taken.
+constexpr uint32_t WAITS[] = {0x800895DCu, 0x8053EE1Cu, 0x8053EE70u, 0x8053EEC4u, 0x8053F000u, 0x8053F048u, 0x8053F254u, 0x8053F2E8u, 0x8053F510u, 0x805402C0u, 0x80540808u, 0x80540A1Cu, 0x80542F80u, 0x8054ED98u, 0x8054EE64u, 0x8054F0B4u, 0x8055004Cu, 0x80550088u, 0x805500F4u, 0x80550130u, 0x8055AAC0u, 0x805C769Cu};
+constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
 struct Image {
     uint8_t* mem;          // stands for MEM1

@@ -43,6 +43,7 @@ const char* ps3_seconds();
 void kernel_ring();                            // something may have happened: from any thread
 void kernel_decrement(uint32_t value);
 void kernel_status();
+bool kernel_waiting(CpuContext& c);            // in front of a loop that waits (game_image.h: WAITS)
 // ---- hw.cpp: the Wii's registers
 uint32_t hw_read(uint32_t address, unsigned size);
 void hw_write(uint32_t address, uint32_t value, unsigned size);

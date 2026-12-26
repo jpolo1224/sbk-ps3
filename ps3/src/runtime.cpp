@@ -83,6 +83,8 @@ void ps3_start_runtime() {
     std::sort(own.begin(), own.end(), [](auto a, auto b) { return a->address < b->address; });
     s_hle.assign(T.hles, nullptr);
     for (uint32_t i = 0; i < T.hles; i++) for (auto f : own) if (f->address == T.hle[i]) s_hle[i] = f;
+    static const NativeFunction waiting(0, kernel_waiting, "Waiting");
+    for (uint32_t i = 0; i < T.hles; i++) for (uint32_t a : game::WAITS) if (a == T.hle[i]) s_hle[i] = &waiting;
     for (uint32_t i = 0; i < T.slots; i++) if (T.slot[i] >= 912 && T.slot[i] < 920) s_gqr[T.slot[i] - 912] = SPR + 4 * i;
     ps3_log("[ps3] %u of our functions (%u registered), %u instructions to stand in for, %u places\n", unsigned(T.hles), unsigned(own.size()), unsigned(T.traps), unsigned(T.places));
 }
@@ -113,6 +115,7 @@ extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {
     if (i >= T.hles || !s_hle[i]) ps3_fatal("the game called %08x, which has no function here", unsigned(i < T.hles ? T.hle[i] : i));
     s_last[s_lastN++ & 15] = i;
     if (i < 4096 && !(s_seen[i / 32] >> (i % 32) & 1)) { s_seen[i / 32] |= 1u << (i % 32); ps3_log("[call] %08x %s (from %08x)\n", unsigned(T.hle[i]), s_hle[i]->name, unsigned(gamePlace(c->lr))); }
+    c->pc = T.hle[i];
     if (!s_hle[i]->run(*c)) return 0;
     c->pc = host_place(c->pc); if (inRam(c->lr, 4)) c->lr = host_place(c->lr);
     return 1;
