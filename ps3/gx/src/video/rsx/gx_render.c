@@ -2917,6 +2917,9 @@ static ShaderEntry *shaders_for_state_impl(const GXState *g)
     v = vertex_program_for_state(g, s_clock);
     if (!v)
         return NULL;
+    {   extern unsigned g_tev_proj_coords; extern unsigned xf_projected_coords(const GXState *g);
+        g_tev_proj_coords = xf_projected_coords(g);
+    }
     f = fragment_program_for_state(g, s_clock);
     if (!f)
         return NULL;
