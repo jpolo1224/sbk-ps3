@@ -3842,7 +3842,6 @@ u64 g_batch_draws, g_batch_joined;
 static struct {
     int open;
     int spu;                    /* vertices in the SPU arena (main memory)  */
-    u32 regs_gen, regs[0x58];   /* the registers from 0x1000 on that it is drawn with */
     int mat; u32 mat_gen;       /* the channel's colour goes with the corners (g_xf_mat_carry) */
     int small;                  /* and put in their place here (small_put)  */
     int carry;                  /* with colour register c0 in the corners   */
@@ -4091,7 +4090,6 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
     s_batch.carry       = small && g_tev_carry;
     s_batch.mat         = small && g_xf_mat_carry;
     { extern u32 g_xf_mat_generation; s_batch.mat_gen = g_xf_mat_generation; }
-    if (small) { extern u32 g_xf_regs_generation; s_batch.regs_gen = g_xf_regs_generation; memcpy(s_batch.regs, &g->xf.mem[0x1000], sizeof s_batch.regs); }
     { extern u32 g_bp_rest_generation; s_batch.bp_rest = g_bp_rest_generation; }
     s_batch.xf_rest     = g_xf_rest_generation;
     s_batch.open        = 1;
@@ -4107,26 +4105,6 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
     s_batch.base_off    = off;
     s_batch.base_vertex = base_vertex;
     s_batch.mkey_n      = (u8)batch_mkey(g, data_addr, s_batch.mkey);
-}
-
-/* Whether a register is another one than when the open batch was begun. Set and put back counts as the same. */
-u64 g_small_regs_same, g_small_regs_other;
-u32 g_small_regs[3];            /* the last that differed, for the log: which, then, now */
-static int small_other_regs(const GXState *g)
-{
-    extern u32 g_xf_regs_generation, g_xf_rest_last;
-    const u32 *now = &g->xf.mem[0x1000];
-    unsigned k;
-    if (s_batch.regs_gen == g_xf_regs_generation) return 0;
-    for (k = 5; k < 0x58u; k++)
-        if (now[k] != s_batch.regs[k] && k != 0x0Cu) {     /* the channel's colour has its own (mat_gen) */
-            g_small_regs_other++;
-            g_xf_rest_last = g_small_regs[0] = 0x1000u + k; g_small_regs[1] = s_batch.regs[k]; g_small_regs[2] = now[k];
-            return 1;
-        }
-    s_batch.regs_gen = g_xf_regs_generation;
-    g_small_regs_same++;
-    return 0;
 }
 
 /* Join this primitive to the open batch if nothing it depends on differs.
@@ -4147,7 +4125,7 @@ static int batch_append(const GXState *g, GXPrimitive prim, unsigned vat,
         extern u32 g_xf_rest_generation;
         extern u32 g_bp_rest_generation, g_xf_mat_generation;
         const int other = s_batch.carry ? s_batch.bp_rest != g_bp_rest_generation || !tev_carried_value(&g->bp, &carried) : s_batch.bp_gen != g_bp_generation;
-        const int why = other ? 0 : s_batch.xf_rest != g_xf_rest_generation || (!s_batch.mat && s_batch.mat_gen != g_xf_mat_generation) || small_other_regs(g) ? 1 : s_batch.cp_gen != g_cp_generation || s_batch.vat != vat ? 2
+        const int why = other ? 0 : s_batch.xf_rest != g_xf_rest_generation || (!s_batch.mat && s_batch.mat_gen != g_xf_mat_generation) ? 1 : s_batch.cp_gen != g_cp_generation || s_batch.vat != vat ? 2
                       : n > SMALL_CORNERS ? 3 : s_batch.epoch != s_const_epoch || !batch_joinable(prim) ? 4 : -1;
         if (why == 1) {
             extern u32 g_xf_rest_last;
