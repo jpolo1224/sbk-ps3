@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <ppu-lv2.h>
 #include <pthread.h>
 #include <sysutil/sysutil.h>
