@@ -10,7 +10,7 @@
  * spu_vtx_shared.h): whole-line DMAs are MFC-legal at any size and the two
  * processors never contend for a line.
  *
- * LS budget (256KB total): 64K stream + 64K window + 32K pieces of far arrays
+ * LS budget (256KB total): 62K stream + 64K window + 32K pieces of far arrays
  * + 16K output + 16K indices + ~40K other tables and code; the rest is stack. */
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
@@ -29,7 +29,7 @@
 static uint8_t  line_in[SPU_LINE]   __attribute__((aligned(128)));
 static uint8_t  line_out[SPU_LINE]  __attribute__((aligned(128)));
 static SpuVtxJobSlot jobslot[2]     __attribute__((aligned(128)));   /* the job at work, and the one after it */
-static uint8_t  stream_buf[64*1024] __attribute__((aligned(128)));
+static uint8_t  stream_buf[62*1024] __attribute__((aligned(128)));
 static uint8_t  window_buf[SPU_VTX_MAX_WINDOW] __attribute__((aligned(128)));
 static float    out_buf[(CHUNK + 4) * SPU_RV_FLOATS] __attribute__((aligned(128)));
 static uint32_t skin_buf[SPU_SKIN_U32S] __attribute__((aligned(128)));
