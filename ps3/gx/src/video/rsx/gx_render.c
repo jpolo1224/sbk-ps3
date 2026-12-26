@@ -1198,6 +1198,19 @@ static void efb_copy_resolve(const BPCopy *copy, u32 pe_control)
     sc.inX    = rsxGetFixedUint16(src_x);
     sc.inY    = rsxGetFixedUint16(src_y);
 
+    {   /* Only the lines that are copied are named as the source. RPCS3 and ARMSX3
+         * work out how much the copy covers from the source's height: with the
+         * whole screen named, a copy of its first 456 lines was thought to be
+         * larger than its place, and what lay behind that place (in another
+         * game the fragment programs) went back to what it had been before. */
+        const u32 first = (u32)src_y;
+        u32 lines = (u32)(src_y - (float)first + src_h + 0.999f);
+        if (lines > (u32)sc.inH - first) lines = (u32)sc.inH - first;
+        sc.offset += first * sc.pitch;
+        sc.inY = rsxGetFixedUint16(src_y - (float)first);
+        sc.inH = (u16)lines;
+    }
+
     rsxSetTransferScaleMode(c, GCM_TRANSFER_LOCAL_TO_LOCAL, GCM_TRANSFER_SURFACE);
     rsxSetTransferScaleSurface(c, &sc, &ds);
 
@@ -3042,6 +3055,14 @@ static int alpha_test_to_gcm(const BPAlphaTest *at, u32 *func, u32 *ref)
     unsigned c0 = at->comp0 & 7u, c1 = at->comp1 & 7u;
     unsigned r0 = at->ref0 & 0xFFu, r1 = at->ref1 & 0xFFu;
     unsigned logic = at->logic & 3u;
+
+    /* Alpha runs from 0 to 255, so "at most 255" and "at least 0" are ALWAYS,
+     * "below 0" and "above 255" NEVER. A game may ask for (GEQUAL 128) AND
+     * (LEQUAL 255) for everything cut out: leaves, flowers, grass. */
+    if ((c0 == 3 && r0 == 255) || (c0 == 6 && r0 == 0)) c0 = 7;
+    if ((c0 == 1 && r0 == 0) || (c0 == 4 && r0 == 255)) c0 = 0;
+    if ((c1 == 3 && r1 == 255) || (c1 == 6 && r1 == 0)) c1 = 7;
+    if ((c1 == 1 && r1 == 0) || (c1 == 4 && r1 == 255)) c1 = 0;
 
     /* AND: an ALWAYS operand contributes nothing, a NEVER operand decides. */
     if (logic == 0) {

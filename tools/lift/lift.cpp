@@ -51,7 +51,7 @@ static u32 ps1_reads(u32 w) {
     D i(w); u32 A = 1u << i.a, B = 1u << i.b, C = 1u << i.c;
     if (i.op == 60 || i.op == 61) return w >> 15 & 1 ? 0 : 1u << i.d;
     if (i.op != 4) return 0;
-    switch (i.x & 63) { case 7: case 39: return w >> 16 & 1 ? 0 : 1u << i.d; case 6: case 38: return 0; }
+    switch (i.x & 63) { case 7: case 39: return w >> 10 & 1 ? 0 : 1u << i.d; case 6: case 38: return 0; }
     switch (i.x & 31) {
         case 18: case 20: case 21: return A | B; case 23: case 28: case 29: case 30: case 31: return A | B | C;
         case 24: case 26: return B; case 25: return A | C; case 10: case 11: return B | C; case 12: return A; case 13: return A | C; case 14: return A | B; case 15: return A | B | C;
@@ -112,6 +112,12 @@ void Lift::run() {
             int q = i.op == 60 ? k - j : k + j; if (q < 0 || q >= N) break; D p(ins[q].w); int o = int(w << 20) >> 20;
             if (p.op == (i.op == 60 ? 54u : 50u) && p.a == 1 && p.d == i.d && (p.imm + 8 == o || p.imm + 16 == o)) { save[k] = 1; break; }
         }
+        // the same in a function with a large stack: li rB,o+8 / psq_stx fX,r1,rB
+        if (i.op == 4 && i.a == 1 && ((i.x & 63) == 6 || (i.x & 63) == 7) && !(w >> 7 & 15)) {
+            const bool stores = (i.x & 63) == 7; int o = 0; bool set = false;
+            for (int j = 1; j <= 5 && k >= j && !set; j++) { D p(ins[k - j].w); if (p.op == 14 && !p.a && p.d == i.b) { o = p.imm; set = true; } else if (p.op == 18 || p.op == 16 || p.op == 19) break; }
+            if (set) for (int j = 1; j <= 5; j++) { int q = stores ? k - j : k + j; if (q < 0 || q >= N) break; D p(ins[q].w); if (p.op == (stores ? 54u : 50u) && p.a == 1 && p.d == i.d && p.imm + 8 == o) { save[k] = 1; break; } }
+        }
         if (i.a == 1 && i.d >= 14 && (i.op == 60 || i.op == 56) && !save[k]) odd["pair save without its other half"].push_back(a);
     }
     // code nothing is seen to reach is taken to be reached from elsewhere
@@ -120,6 +126,13 @@ void Lift::run() {
       for (int k = 0; k < N; k++) { bool falls = false; if (k && ins[k - 1].at + 4 == ins[k].at) { u32 w = ins[k - 1].w; D i(w); falls = !((i.op == 18 && !(w & 1)) || (i.op == 19 && (i.x == 16 || i.x == 528 || i.x == 50) && !(w & 1) && (i.d & 20) == 20)); } if (k && filler[k - 1]) falls = false; if (!falls && !reached[k]) { if (ins[k].w == 0x60000000u && !entries.count(ins[k].at)) filler[k] = 1; else if (!(k && filler[k - 1])) entries.insert(ins[k].at); } } }
     // addresses of code put together in registers: lis + addi
     for (int k = 1; k < N; k++) { D i(ins[k].w); if (i.op != 14 || !i.a) continue; for (int j = k - 1; j >= 0 && j > k - 24; j--) { D p(ins[j].w); if (p.op == 15 && p.d == i.a) { if (!p.a) { u32 v = (u32(p.imm) << 16) + i.imm; if (!(v & 3) && at(v) >= 0) entries.insert(v); } break; } } }
+    // the same with the lis far above the addi, before a loop: any lis of that register in the function counts, if a function
+    // begins at the address it makes
+    { auto ends = [&](int k) { const u32 w = ins[k].w; D i(w); return w == 0 || w == 0x60000000u || (i.op == 18 && !(w & 1)) || (i.op == 19 && (i.x == 16 || i.x == 528) && !(w & 1) && (i.d & 20) == 20); };
+      for (int k = 1; k < N; k++) { D i(ins[k].w); if (i.op != 14 || !i.a || i.a == 1) continue;
+        for (int j = k - 1; j >= 0 && ins[j].w; j--) { D p(ins[j].w); if (p.op == 37 && p.d == 1 && p.a == 1) break;
+            if (p.op != 15 || p.a || p.d != i.a) continue; const u32 v = (u32(p.imm) << 16) + i.imm; const int t = v & 3 ? -1 : at(v);
+            if (t > 0 && (ins[t - 1].at + 4 != ins[t].at || ends(t - 1)) && entries.insert(v).second) { count["function found by a lis far away"]++; if (getenv("FAR")) fprintf(stderr, "far %08x from %08x\n", v, ins[k].at); } } } }
     // data among the code, and the empty words between functions
     for (auto e = entries.begin(); e != entries.end();) if ((*e >= game::START_TABLE.from && *e < game::START_TABLE.to) || (at(*e) >= 0 && !word(*e))) e = entries.erase(e); else ++e;
     for (auto& h : hle) entries.insert(h.first);
@@ -214,7 +227,8 @@ void Lift::run() {
                     if (!always) o |= next; }
                 else o = i.op == 19 && i.x == 50 ? dark : next;
                 fout[k] = o;
-                u64 r = save[k] ? (i.op >= 60 ? u64(1u << i.d) << 32 : 0) : (!sure && maybe[k] ? 0 : f_reads(w)) | u64(ps1_reads(w) & ~(!sure && i.op == 4 && (i.x & 31) == 10 && i.c == i.d ? 1u << i.d : 0)) << 32, x = save[k] ? (i.op < 60 ? u64(1u << i.d) << 32 : 0) : f_writes(w) | u64(ps1_writes(w)) << 32;
+                const bool out = i.op >= 60 || (i.op == 4 && (i.x & 63) == 7);  // of a save: to the stack
+                u64 r = save[k] ? (out ? u64(1u << i.d) << 32 : 0) : (!sure && maybe[k] ? 0 : f_reads(w)) | u64(ps1_reads(w) & ~(!sure && i.op == 4 && (i.x & 31) == 10 && i.c == i.d ? 1u << i.d : 0)) << 32, x = save[k] ? (!out ? u64(1u << i.d) << 32 : 0) : f_writes(w) | u64(ps1_writes(w)) << 32;
                 u64 v = (o & ~x) | r; /* what ours reads is what the function it stands in for reads */
                 if (v != fin[k]) { fin[k] = v; more = true; }
             }
@@ -455,10 +469,17 @@ void Lift::run() {
             break;
         case 4: {
             if (i.x == 1014) { trap("dcbz_l"); break; }
+            if (save[k]) { if ((i.x & 63) == 6) { if (emit) forget(i.d); E(Xf(31, 2, 1, i.b, 21)); E(st(2, ctx::PS1 + 8 * i.d)); } else { if (emit) putback(i.d); E(ld(2, ctx::PS1 + 8 * i.d)); E(Xf(31, 2, 1, i.b, 149)); } note("whole float kept"); break; }
             unsigned x6 = i.x & 63; if (x6 == 6 && !(w >> 7 & 7) && i.a != 2 && i.b != 2 && !(i.a && close(i.a)) && !close(i.b) && (!emit || room(3))) {  // two floats at the sum of two registers
                 if (i.a) { E(Xf(31, 2, i.a, i.b, 266)); E(clr(2, 2)); } else E(clr(2, i.b)); const bool one = w >> 10 & 1;
                 if (emit) { forget(i.d); leave(i.d); if (wants) { int t = take(); E(one ? Df(48, t, 13, ctx::ONE) : Df(48, t, 2, 4)); E(Df(48, i.d, 2, 0)); becomes(i.d, t); } else E(Df(48, i.d, 2, 0)); }
                 note("packed load made"); break;
+            }
+            if (x6 == 7 && !(w >> 7 & 7) && i.a != 2 && i.b != 2 && !(i.a && close(i.a)) && !close(i.b) && (!emit || room(1))) {  // and stored there
+                const bool one = w >> 10 & 1; const int q = emit && !one ? H(i.d) : 0;
+                if (i.a) { E(Xf(31, 2, i.a, i.b, 266)); E(clr(2, 2)); } else E(clr(2, i.b));
+                E(Df(52, i.d, 2, 0)); if (!one) E(Df(52, q, 2, 4));
+                note("packed store made"); break;
             }
             if (x6 == 6 || x6 == 7 || x6 == 38 || x6 == 39) { trap("packed load or store, indexed"); break; }
             note("pair calculated"); if (i.rc) bad("float compare bits");
