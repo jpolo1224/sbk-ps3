@@ -4,31 +4,31 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gx_state.h"
-extern u32 g_xf_rest_generation, g_xf_mat_generation;
+extern u32 g_xf_rest_generation, g_xf_mat_generation, g_xf_proj_generation;
 int main(void)
 {
     GXState *g = calloc(1, sizeof *g);
     unsigned k, i, missed = 0, needless = 0, rests = 0, mats = 0;
     srand(1);
     for (k = 0; k < 2000000; k++) {
-        static const u16 from[] = {0, 100, 0x3F0, 0x450, 0x500, 0x600, 0x1005, 0x100A, 0x100C, 0x1018, 0x1040};
+        static const u16 from[] = {0, 100, 0x3F0, 0x450, 0x500, 0x600, 0x1005, 0x100A, 0x100C, 0x1018, 0x1020};
         const u16 addr = (u16)(from[rand() % 11] + rand() % 12);
         const unsigned n = 1 + rand() % 16;
-        u32 v[16], rest = g_xf_rest_generation, mat = g_xf_mat_generation;
-        int r = 0, m = 0;
+        u32 v[16], rest = g_xf_rest_generation, mat = g_xf_mat_generation, proj = g_xf_proj_generation;
+        int r = 0, m = 0, p = 0;
         if (addr + n > XF_MEM_SIZE) continue;
         for (i = 0; i < n; i++) {
             const unsigned a = addr + i;
             v[i] = rand() % 3 ? g->xf.mem[a] : (u32)(rand() % 4);
             if (v[i] == g->xf.mem[a]) continue;
-            if (a == 0x100C) m = 1; else if (!(a < 120 || (a >= 0x400 && a < 0x460))) r = 1;
+            if (a == 0x100C) m = 1; else if (a >= 0x1020 && a < 0x1027) p = 1; else if (!(a < 120 || (a >= 0x400 && a < 0x460))) r = 1;
         }
         gx_state_load_xf(g, addr, v, n);
         for (i = 0; i < n; i++) if (g->xf.mem[addr + i] != v[i]) { printf("not written\n"); return 1; }
-        if ((r && rest == g_xf_rest_generation) || (m && mat == g_xf_mat_generation)) missed++;
-        if (m && !r && n == 1 && rest != g_xf_rest_generation) needless++;
-        rests += r; mats += m;
+        if ((r && rest == g_xf_rest_generation) || (m && mat == g_xf_mat_generation) || (p && proj == g_xf_proj_generation)) missed++;
+        if ((m || p) && !r && rest != g_xf_rest_generation) needless++;
+        rests += r; mats += m + p;
     }
-    printf("%u changes elsewhere, %u of the colour: %u missed, %u told as something else\n", rests, mats, missed, needless);
+    printf("%u changes elsewhere, %u of the colour or the projection: %u missed, %u told as something else\n", rests, mats, missed, needless);
     return missed || needless;
 }

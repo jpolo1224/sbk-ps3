@@ -87,7 +87,9 @@ u32 g_xf_rest_generation;    /* everything but the position matrices (0 to 9) an
 /* Which address it was, for the log, and whether it holds again what it held when a small draw was begun. */
 u32 g_xf_rest_last;
 u32 g_xf_mat_generation;     /* the first channel's colour alone, which can go along with the corners (g_xf_mat_carry) */
+u32 g_xf_proj_generation;    /* the projection alone: a game may set another and put the first one back in between */
 #define XF_MAT 0x100Cu
+#define XF_PROJ 0x1020u
 #define XF_ONLY_PLACES(a, n) ((u32)(a) + (n) <= 120u || ((a) >= 0x400u && (u32)(a) + (n) <= 0x460u))
 
 static void xf_note_region(u16 a)
@@ -158,11 +160,13 @@ void gx_state_load_xf(GXState *g, u16 addr, const u32 *values, unsigned count)
         for (k = 0; k < count; k++) {
             if (addr + k < XF_MEM_SIZE && g->xf.mem[addr + k] == values[k]) continue;
             if (addr + k == XF_MAT) { g_xf_mat_generation++; continue; }
+            if (addr + k - XF_PROJ < 7u) { g_xf_proj_generation++; continue; }
             g_xf_rest_generation++; g_xf_rest_last = addr + k;
             break;
         }
         /* what is behind the one that ended the loop */
         if (k < count && addr + k < XF_MAT && addr + count > XF_MAT) g_xf_mat_generation++;
+        if (k < count && addr + k < XF_PROJ + 7u && addr + count > XF_PROJ) g_xf_proj_generation++;
     }
     unsigned i;
     int prog = 0;
@@ -316,7 +320,7 @@ void gx_state_load_index(GXState *g, u8 which, u16 index, u16 xf_addr, u8 count)
         }
     }
     g_xf_generation++;
-    if (!XF_ONLY_PLACES(xf_addr, count)) { g_xf_rest_generation++; g_xf_mat_generation++; g_xf_rest_last = xf_addr; }
+    if (!XF_ONLY_PLACES(xf_addr, count)) { g_xf_rest_generation++; g_xf_mat_generation++; g_xf_proj_generation++; g_xf_rest_last = xf_addr; }
 
     for (i = 0; i < count; i++) {
         u16 a = (u16)(xf_addr + i);

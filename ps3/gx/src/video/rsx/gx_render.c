@@ -3842,6 +3842,7 @@ u64 g_batch_draws, g_batch_joined;
 static struct {
     int open;
     int spu;                    /* vertices in the SPU arena (main memory)  */
+    u32 proj_gen, proj[7];      /* the projection it is drawn with */
     int mat; u32 mat_gen;       /* the channel's colour goes with the corners (g_xf_mat_carry) */
     int small;                  /* and put in their place here (small_put)  */
     int carry;                  /* with colour register c0 in the corners   */
@@ -4090,6 +4091,7 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
     s_batch.carry       = small && g_tev_carry;
     s_batch.mat         = small && g_xf_mat_carry;
     { extern u32 g_xf_mat_generation; s_batch.mat_gen = g_xf_mat_generation; }
+    if (small) { extern u32 g_xf_proj_generation; s_batch.proj_gen = g_xf_proj_generation; memcpy(s_batch.proj, &g->xf.mem[0x1020], sizeof s_batch.proj); }
     { extern u32 g_bp_rest_generation; s_batch.bp_rest = g_bp_rest_generation; }
     s_batch.xf_rest     = g_xf_rest_generation;
     s_batch.open        = 1;
@@ -4105,6 +4107,27 @@ static void batch_open(const GXState *g, GXPrimitive prim, unsigned vat,
     s_batch.base_off    = off;
     s_batch.base_vertex = base_vertex;
     s_batch.mkey_n      = (u8)batch_mkey(g, data_addr, s_batch.mkey);
+}
+
+/* Whether the projection is another one than the open batch's. Set and put back counts as the same. */
+u64 g_small_proj_same, g_small_proj_other;
+u32 g_small_proj[14];           /* the last two that differed, for the log */
+static int small_projected(const GXState *g)
+{
+    extern u32 g_xf_proj_generation;
+    const u32 *now = &g->xf.mem[0x1020];
+    unsigned k;
+    if (s_batch.proj_gen == g_xf_proj_generation) return 0;
+    for (k = 0; k < 7u; k++)
+        if (now[k] != s_batch.proj[k]) {
+            extern u32 g_xf_rest_last;
+            g_small_proj_other++; g_xf_rest_last = 0x1020u + k;
+            memcpy(g_small_proj, s_batch.proj, 28); memcpy(g_small_proj + 7, now, 28);
+            return 1;
+        }
+    s_batch.proj_gen = g_xf_proj_generation;
+    g_small_proj_same++;
+    return 0;
 }
 
 /* Join this primitive to the open batch if nothing it depends on differs.
@@ -4125,7 +4148,7 @@ static int batch_append(const GXState *g, GXPrimitive prim, unsigned vat,
         extern u32 g_xf_rest_generation;
         extern u32 g_bp_rest_generation, g_xf_mat_generation;
         const int other = s_batch.carry ? s_batch.bp_rest != g_bp_rest_generation || !tev_carried_value(&g->bp, &carried) : s_batch.bp_gen != g_bp_generation;
-        const int why = other ? 0 : s_batch.xf_rest != g_xf_rest_generation || (!s_batch.mat && s_batch.mat_gen != g_xf_mat_generation) ? 1 : s_batch.cp_gen != g_cp_generation || s_batch.vat != vat ? 2
+        const int why = other ? 0 : s_batch.xf_rest != g_xf_rest_generation || (!s_batch.mat && s_batch.mat_gen != g_xf_mat_generation) || small_projected(g) ? 1 : s_batch.cp_gen != g_cp_generation || s_batch.vat != vat ? 2
                       : n > SMALL_CORNERS ? 3 : s_batch.epoch != s_const_epoch || !batch_joinable(prim) ? 4 : -1;
         if (why == 1) {
             extern u32 g_xf_rest_last;
