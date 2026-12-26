@@ -131,8 +131,9 @@ uint64_t room() {
     lv2syscall3(840, (u64)(uintptr_t)"/dev_hdd0", (u64)(uintptr_t)&all, (u64)(uintptr_t)&ours);
     return p1 ? 0 : ours;
 }
+constexpr uint64_t SPARE = 64ull << 20;
 bool enough(uint64_t bytes) {
-    if (room() >= bytes + (64ull << 20)) return true;
+    if (room() >= bytes + SPARE) return true;
     char say[160]; snprintf(say, sizeof say, "There is not enough free space on the console. This needs %u MB.", unsigned((bytes >> 20) + 64));
     ask(say, false);
     return false;
@@ -200,25 +201,31 @@ bool copyGame(const std::string& from, const Wanted& wanted) {
     std::vector<std::string> folders; std::vector<File> files; uint64_t bytes = 0;
     list(from, "/sys", folders, files, bytes); list(from, "/files", folders, files, bytes);
     ps3_log("[import] the game's files are on USB: %u, %u MB\n", unsigned(files.size()), unsigned(bytes >> 20));
-    if (!enough(bytes)) return false;
     const std::string to = DISC ".part";  // takes its name when all of it is there
-    mkdir(to.c_str(), 0777);
-    for (const std::string& f : folders) mkdir((to + f).c_str(), 0777);
     char* piece = static_cast<char*>(memalign(128, PIECE));
-    bool ok = piece != nullptr; std::vector<std::string> bad;
+    bool ok = piece != nullptr, fits; std::vector<std::string> bad;
     {
         Bar bar("Copying the game to the console. This is only done once.\nLeave the USB drive plugged in.", bytes);
-        for (const File& f : files) {
+        settle();  // the window is there before the slow part: a full disk takes long to say how much is free
+        fits = room() >= bytes + SPARE;
+        if (fits) { mkdir(to.c_str(), 0777); for (const std::string& f : folders) { mkdir((to + f).c_str(), 0777); show(); } }
+        if (fits) for (const File& f : files) {
             Sum sum; if (!(ok = ok && copy({from + f.path, f.size}, to + f.path, piece, bar, sum))) { ps3_log("[import] stopped at %s\n", f.path.c_str()); break; }
             const auto w = wanted.find(f.path); if (w != wanted.end() && w->second != sum.value()) { ps3_log("[import] not as on the disc: %s\n", f.path.c_str()); bad.push_back(f.path); }
         }
     }
     free(piece);
+    if (!fits) { enough(bytes); return false; }
     if (ok && !bad.empty() && !playAnyway(bad)) return false;
     if (ok) mark(to);
-    if (ok && isFolder(DISC)) rename(DISC, (DISC ".old" + std::to_string(unsigned(room() >> 20))).c_str());  // not a game that can be played
+    const std::string old = DISC ".old" + std::to_string(unsigned(ticks() / TICKS)); const bool damaged = kind(DISC) == GOOD;
+    if (ok && isFolder(DISC)) rename(DISC, old.c_str());  // not a game that can be played
     ok = ok && !rename(to.c_str(), DISC);
     ps3_log("[import] the game %s\n", ok ? "was copied" : "could not be copied");
+    if (ok && damaged) {  // the damaged one, which this copy replaces: only the disc's own files, and the folders that are empty then
+        for (const File& f : files) remove((old + f.path).c_str());
+        remove((old + CHECKED).c_str()); for (size_t i = folders.size(); i--;) rmdir((old + folders[i]).c_str()); rmdir(old.c_str());
+    }
     if (!ok) ask(FAILED, false);
     return ok;
 }
