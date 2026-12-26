@@ -3542,6 +3542,30 @@ static u32 rsx_primitive(GXPrimitive p)
 }
 
 u64 g_ppu_draws, g_ppu_verts;       /* what the SPUs did not take */
+/* Which formats those have, most points first: for the log, and begun again with each line */
+static struct { u32 lo, hi, a, draws, verts; } s_left[12];
+static void left_note(const GXCPRegs *cp, unsigned vat, u32 n)
+{
+    unsigned i, least = 0;
+    for (i = 0; i < 12u; i++) {
+        if (s_left[i].draws && s_left[i].lo == cp->vcd_lo && s_left[i].hi == cp->vcd_hi && s_left[i].a == cp->vat_a[vat]) break;
+        if (s_left[i].verts < s_left[least].verts) least = i;
+    }
+    if (i == 12u) { i = least; s_left[i].lo = cp->vcd_lo; s_left[i].hi = cp->vcd_hi; s_left[i].a = cp->vat_a[vat]; s_left[i].draws = s_left[i].verts = 0; }
+    s_left[i].draws++; s_left[i].verts += n;
+}
+void gx_render_left(char *to, unsigned size)
+{
+    unsigned k, i, at = 0; to[0] = 0;
+    for (k = 0; k < 4u; k++) {
+        unsigned best = 0;
+        for (i = 1; i < 12u; i++) if (s_left[i].verts > s_left[best].verts) best = i;
+        if (!s_left[best].verts || at + 80u > size) break;
+        at += (unsigned)snprintf(to + at, size - at, " %08x/%08x/%08x: %u with %u;", (unsigned)s_left[best].lo, (unsigned)s_left[best].hi, (unsigned)s_left[best].a, (unsigned)s_left[best].draws, (unsigned)s_left[best].verts);
+        s_left[best].verts = 0;
+    }
+    memset(s_left, 0, sizeof s_left);
+}
 /* Decode one primitive's vertices on the PPU into `out`. When the first
  * vertex carries matrix indices they replace *posmtx_idx and texmtx_idx, the
  * way the per-draw constant upload expects. 0 on success; -1 when the draw
@@ -3553,7 +3577,7 @@ static int ppu_decode_vertices(const GXState *g, unsigned vat, u32 addr,
 {
     unsigned i, t;
 
-    g_ppu_draws++; g_ppu_verts += vertex_count;
+    g_ppu_draws++; g_ppu_verts += vertex_count; left_note(&g->parser.cp, vat, vertex_count);
     for (i = 0; i < vertex_count; i++) {
         VtxAttributes a;
         u32 consumed = vtx_decode(&g->parser.cp, vat, addr, &a);

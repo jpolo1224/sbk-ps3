@@ -44,6 +44,7 @@ extern uint64_t g_ring_wraps, g_kept_hits, g_kept_made, g_kept_changed, g_kept_f
 extern uint64_t g_ppu_draws, g_ppu_verts, g_spu_too_big;
 extern uint32_t g_keep_used;
 void gx_render_texture_cost(char* out, unsigned n);
+void gx_render_left(char* to, unsigned size);
 extern uint64_t g_sg_count, g_sg_ticks[4];
 extern int g_light_report;
 double rsx_display_hz(void);
@@ -375,6 +376,7 @@ void housekeeping() {
         static uint64_t ppu[3]; const uint64_t q[3] = {g_ppu_draws, g_ppu_verts, g_spu_too_big};
         if (n0 && n) ps3_log("[gx] left to the main processor a picture: %.1f shapes, %.0f points; %.1f shapes were more than one job\n", double(q[0] - ppu[0]) / double(n), double(q[1] - ppu[1]) / double(n), double(q[2] - ppu[2]) / double(n));
         std::memcpy(ppu, q, sizeof ppu);
+        { char left[400]; gx_render_left(left, sizeof left); if (left[0]) ps3_log("[gx] their formats:%s\n", left); }
         std::memcpy(kept, k, sizeof kept);
         std::memcpy(was, now, sizeof was); n0 = frames;
     }
