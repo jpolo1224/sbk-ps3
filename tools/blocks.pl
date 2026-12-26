@@ -1,12 +1,13 @@
 #!/usr/bin/perl
 # blocks.pl <in.s >out.s: puts a counter at the beginning of every block of what the compiler made (COUNT_BLOCKS=1 bash
 # tools/build.sh). ps3/src/runtime.cpp writes the counters to debug/blocks-N.bin, tools/ppe.py turns them into cycles.
-use strict; my ($text, $app, $new, $n) = (0, 0, 0, 0);
+use strict; my ($text, $was, $app, $new, $n) = (0, 0, 0, 0, 0);
 while (my $l = <STDIN>) {
     if ($l =~ /^#APP/) { $app = 1 } elsif ($l =~ /^#NO_APP/) { $app = 0 }
-    if ($l =~ /^\s*\.text/) { $text = 1; $new = 0 }
-    elsif ($l =~ /^\s*\.section\s+"?([^",\s]+)/) { $text = $1 =~ /^\.text/ ? 1 : 0; $new = 0 }
-    elsif ($l =~ /^\s*\.(data|bss|toc)\b/) { $text = 0; $new = 0 }
+    if ($l =~ /^\s*\.text/) { ($was, $text, $new) = ($text, 1, 0) }
+    elsif ($l =~ /^\s*\.previous/) { ($was, $text) = ($text, $was) }
+    elsif ($l =~ /^\s*\.section\s+"?([^",\s]+)/) { ($was, $text, $new) = ($text, $1 =~ /^\.text/ ? 1 : 0, 0) }
+    elsif ($l =~ /^\s*\.(data|bss|toc)\b/) { ($was, $text, $new) = ($text, 0, 0) }
     if ($text && !$app) {
         if ($l =~ /^[.\w\$]+:/) { $new = 1 unless $l =~ /^\d+:/ || $l =~ /^\.L(FB|FE|VL|BB|BE|EH|TB|T\d|C\d|EB|EE)/ }
         elsif ($new && $l =~ /^\t[a-z]/) {
