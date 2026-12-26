@@ -74,7 +74,8 @@ int32_t disc(uint32_t r) {
         case 0x71: { static unsigned said; const char* w = discRead(out, at(in + 4), at(in + 8)); if (said < 40 && s_open) { said++; ps3_log("[disc] %s s: %u bytes of %s\n", ps3_seconds(), unsigned(at(in + 4)), s_open->path.c_str()); } s_discError = w ? 0x031100 : 0; return w ? 2 : 1; }
         case 0x7A: case 0x95: case 0x96: if (outN >= 4) at(out) = 0; return 1;
         case 0x88: if (outN >= 4) at(out) = 2; return 1;       // a disc is there
-        case 0x8D: if (outN) std::memset(ram(out), 0, outN); return 1;
+        case 0x8D: if (at(in + 8) >= 0x46090000u) { s_discError = 0x052100; return 2; } if (outN) std::memset(ram(out), 0, outN); s_discError = 0; return 1;  // past the end of a disc: no such block
+        case 0xA4: s_discError = 0x052000; return 2;  // for DVD video, which a Wii's drive does not know
         case 0xE0: if (outN >= 4) at(out) = s_discError; return 1;
     }
     return 1;
