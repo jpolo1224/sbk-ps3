@@ -47,3 +47,7 @@ inline Hf vec_rsqrte(Hf a) { return each(a, [](float x) { return 1.0002f / sqrtf
 inline Hf vec_min(Hf a, Hf b) { Hf r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) < b.get(i) ? a.get(i) : b.get(i)); return r; }
 inline Hb vec_packsu(Hs a, Hs c) { Hb r; for (int i = 0; i < 8; i++) { r.set(i, clampTo<uint8_t>(a.get(i), 0, 255)); r.set(8 + i, clampTo<uint8_t>(c.get(i), 0, 255)); } return r; }
 typedef Be<float> F32;
+inline Hf vec_max(Hf a, Hf b) { Hf r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? a.get(i) : b.get(i)); return r; }
+inline Hf vec_re(Hf a) { return each(a, [](float x) { return 1.0002f / x; }); }     // as rough as the real one
+inline Hi vec_cmpgt(Hf a, Hf b) { Hi r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? -1 : 0); return r; }
+inline bool vec_any_le(Hf a, Hf b) { for (int i = 0; i < 4; i++) if (a.get(i) <= b.get(i)) return true; return false; }

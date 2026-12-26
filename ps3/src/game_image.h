@@ -35,7 +35,8 @@ constexpr uint32_t MISSIONS = 0x80674F30u, MISSION_COUNT = 116;   // ten bytes e
 // lines of zeros, the product of two matrices, the matrix that turns back, a turn as a matrix, skinning on two bones
 constexpr uint32_t FAST[] = {0x80004000u, 0x80004050u, 0x8009BFBCu, 0x80560070u, 0x8053D4C8u, 0x80548D8Cu, 0x80548EA8u, 0x80549174u, 0x803E0B34u,
                              0x8053D410u, 0x8053D440u, 0x8053D470u, 0x8053D49Cu,      // what says that memory has changed
-                             0x801DD254u, 0x801DD650u};    // plants in the wind, and their matrices and colours
+                             0x801DD254u, 0x801DD650u,     // plants in the wind, and their matrices and colours
+                             0x800843A8u};   // how far a point is from a path; it takes a float too and gives one back
 constexpr uint32_t CACHE[] = {0x8053D3E4u};   // throws lines of the cache away: the PS3's caches agree with memory by themselves
 constexpr uint32_t ROOT = 0x80376BB4u;  // a square root bit by bit, rounded as the PS3's own instruction does it
 // Loops that wait for an interrupt to change something, without a call to the system: each turn passes through our code

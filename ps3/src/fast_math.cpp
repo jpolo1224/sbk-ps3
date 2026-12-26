@@ -315,3 +315,147 @@ uint32_t fast_plants(uint32_t o, uint32_t, uint32_t) {
     if (nc) dirty_mark(colours, nc * 4);
     return 0;
 }
+
+namespace {
+inline float root(float x) {
+#ifdef __PPC__
+    __asm__("fsqrts %0,%1" : "=f"(x) : "f"(x)); return x;
+#else
+    return sqrtf(x);
+#endif
+}
+inline double root(double x) {
+#ifdef __PPC__
+    __asm__("fsqrt %0,%1" : "=f"(x) : "f"(x)); return x;
+#else
+    return sqrt(x);
+#endif
+}
+}
+// How far a point is from a path, and where on it the nearest place lies (0x800843A8). A path is a row of points, each with
+// how long the path is up to the next one; `window`: only places not much further along than `where` says already are better.
+// The game goes from piece to piece and keeps the nearest. Here the distances to all pieces are calculated first, roughly
+// and eight at a time; then the game's own steps are taken, to the last bit, for those pieces that can still matter.
+float fast_path(uint32_t path, uint32_t point, uint32_t on, uint32_t where, float window) {
+    const int32_t head = at<int16_t>(path), kind = head & 0x3FFF, count = at<int16_t>(path + 2); if (kind < 1 || kind > 4) return 0.0f;
+    static const uint8_t strides[4] = {20, 28, 28, 48}, places[4] = {8, 16, 16, 0}, lengths[4] = {4, 12, 4, 36};
+    const uint32_t first = at(path + 8) + places[kind - 1], stride = strides[kind - 1], length = at(path + 8) + lengths[kind - 1]; const bool closed = head < 0; const int32_t n = closed ? count : count - 1;
+    if (n < 1) return 0.0f;
+    const auto key = [&](int32_t i) -> uint32_t { return i < count ? first + stride * i : closed ? first : first + stride * (count - 1); };
+    const float qx = at<float>(point), qy = at<float>(point + 4), qz = at<float>(point + 8), hint = where ? float(at<float>(where)) : 0.0f; const bool near = where && window > 0.0f;
+    float best = 0, ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0; bool raw = false;     // the nearest so far; the piece it was on and the way to it
+
+    const auto piece = [&](int32_t i) -> bool {        // the game's step; says if `best` has changed
+        const uint32_t S = key(i), E = key(i + 1); const float before = i ? float(at<float>(length + stride * (i - 1))) : 0.0f;
+        const float sx = at<float>(S), sy = at<float>(S + 4), sz = at<float>(S + 8), ex = at<float>(E), ey = at<float>(E + 4), ez = at<float>(E + 8);
+        const float x = qx - sx, y = qy - sy, z = qz - sz, dx = ex - sx, dy = ey - sy, dz = ez - sz, dd = madd(dz, dz, madd(dx, dx, dy * dy));
+        float nx, ny, nz, d;
+        if (madd(z, dz, madd(x, dx, y * dy)) < 0.0f || dd <= 0.0f) { nx = sx; ny = sy; nz = sz; d = madd(z, z, madd(x, x, y * y)); }
+        else {
+            const float u = ex - qx, v = ey - qy, w = ez - qz;
+            if (madd(dz, w, madd(dx, u, dy * v)) < 0.0f) { nx = ex; ny = ey; nz = ez; d = madd(w, w, madd(u, u, v * v)); }
+            else {
+                const float t = madd(dz, z, madd(dx, x, dy * y)) / dd; nx = madd(dx, t, sx); ny = madd(dy, t, sy); nz = madd(dz, t, sz);
+                const float a = qx - nx, b = qy - ny, c = qz - nz; d = madd(c, c, madd(a, a, b * b));
+            }
+        }
+        const auto along = [&] { const float a = nx - sx, b = ny - sy, c = nz - sz; return root(madd(a, a, b * b) + c * c); };
+        const auto keep = [&] { best = d; if (on) { at<float>(on) = nx; at<float>(on + 4) = ny; at<float>(on + 8) = nz; } };
+        if (before <= 0.0f) { keep(); if (where) at<float>(where) = before + along(); return true; }
+        if (near) {
+            const float a = nx - qx, b = ny - qy, c = nz - qz;
+            if (window >= root(madd(a, a, b * b) + c * c)) {
+                const float p = before + along(); if (!(__builtin_fabsf(float(at<float>(where)) - hint) > __builtin_fabsf(p - hint))) return false;
+                at<float>(where) = p; keep(); return true;
+            }
+            if (!(d < best)) return false;
+            keep(); at<float>(where) = before + along(); return true;
+        }
+        if (!(d <= best)) return false;
+        const float rx = qx - nx, ry = qy - ny, rz = qz - nz;
+        if (d == best) {    // the corner of two pieces: the one that the point lies more beside
+            const auto one = [&](float& a, float& b, float& c) { const float l = madd(c, c, madd(a, a, b * b)); if (l > 9.999999747378752e-05f) { const float r = 1.0f / root(l); a *= r; b *= r; c *= r; } };
+            float cx = rx, cy = ry, cz = rz, fx = dx, fy = dy, fz = dz; one(cx, cy, cz); one(fx, fy, fz); if (raw) { one(bx, by, bz); one(ax, ay, az); raw = false; }
+            const float now = __builtin_fabsf(madd(cz, fz, madd(cx, fx, cy * fy))), then = __builtin_fabsf(madd(az, bz, madd(ax, bx, ay * by)));
+            if (!(now < 0.01744999922811985f) && !(now < then)) return false;
+            ax = fx; ay = fy; az = fz; bx = cx; by = cy; bz = cz;
+        } else { ax = dx; ay = dy; az = dz; bx = rx; by = ry; bz = rz; raw = true; }
+        keep(); if (where) { float a = along(); if (a <= 0.009999999776482582f) a = 0.009999999776482582f; at<float>(where) = a + before; }
+        return true;
+    };
+
+    enum { MOST = 1024 }; bool all = n < 4 || n > MOST;
+    if (!all) {
+        VF D[MOST / 4 + 2]; const VF none = constant(s_minus), full = constant(s_one), two = vec_add(full, full), zero = vec_sub(full, full), px = one32(point), py = one32(point + 4), pz = one32(point + 8);
+        VF lx = one32(first), ly = one32(first + 4), lz = one32(first + 8), wide = zero, least; uint32_t sign = 0;
+        for (uint32_t a = 0; a < 6 * 128; a += 128) __builtin_prefetch(ram(first + a));
+        for (int32_t i = 0; i < n; i += 8) {
+            for (uint32_t a = 0; a < 8 * stride; a += 128) __builtin_prefetch(ram(first + stride * i + 768 + a));
+            for (int32_t j = i; j < i + 8 && j + 1 < n; j++) { const uint32_t l = at(length + stride * j); sign |= l | (l - 1); }
+#define TWICE(X) X(0) X(1)
+#define X(k) const VF a##k = load(key(i + 4 * k + 1)), b##k = load(key(i + 4 * k + 2)), c##k = load(key(i + 4 * k + 3)), d##k = load(key(i + 4 * k + 4));
+            TWICE(X)
+#undef X
+#define X(k) const VF e##k = vec_mergeh(a##k, c##k), f##k = vec_mergeh(b##k, d##k), g##k = vec_mergel(a##k, c##k), h##k = vec_mergel(b##k, d##k); \
+             const VF ex##k = vec_mergeh(e##k, f##k), ey##k = vec_mergel(e##k, f##k), ez##k = vec_mergeh(g##k, h##k); \
+             const VF sx##k = vec_sld(lx, ex##k, 12), sy##k = vec_sld(ly, ey##k, 12), sz##k = vec_sld(lz, ez##k, 12); lx = ex##k; ly = ey##k; lz = ez##k;
+            TWICE(X)
+#undef X
+#define X(k) const VF dx##k = vec_sub(ex##k, sx##k), dy##k = vec_sub(ey##k, sy##k), dz##k = vec_sub(ez##k, sz##k), x##k = vec_sub(px, sx##k), y##k = vec_sub(py, sy##k), z##k = vec_sub(pz, sz##k);
+            TWICE(X)
+#undef X
+#define X(k) VF l##k = vec_madd(dy##k, dy##k, none), t##k = vec_madd(y##k, dy##k, none);
+            TWICE(X)
+#undef X
+#define X(k) l##k = vec_madd(dx##k, dx##k, l##k); t##k = vec_madd(x##k, dx##k, t##k);
+            TWICE(X)
+#undef X
+#define X(k) l##k = vec_madd(dz##k, dz##k, l##k); t##k = vec_madd(z##k, dz##k, t##k);
+            TWICE(X)
+#undef X
+#define X(k) VF r##k = vec_re(l##k); wide = vec_max(wide, l##k);
+            TWICE(X)
+#undef X
+#define X(k) VF m##k = vec_sub(two, vec_madd(l##k, r##k, none));
+            TWICE(X)
+#undef X
+#define X(k) r##k = vec_madd(r##k, m##k, none);
+            TWICE(X)
+#undef X
+#define X(k) t##k = vec_madd(t##k, r##k, none);
+            TWICE(X)
+#undef X
+#define X(k) t##k = vec_max(zero, vec_min(full, (VF)vec_and((VI)vec_cmpgt(l##k, zero), (VI)t##k)));
+            TWICE(X)
+#undef X
+#define X(k) const VF u##k = vec_sub(px, vec_madd(dx##k, t##k, sx##k)), v##k = vec_sub(py, vec_madd(dy##k, t##k, sy##k)), w##k = vec_sub(pz, vec_madd(dz##k, t##k, sz##k));
+            TWICE(X)
+#undef X
+#define X(k) VF q##k = vec_madd(v##k, v##k, none);
+            TWICE(X)
+#undef X
+#define X(k) q##k = vec_madd(u##k, u##k, q##k);
+            TWICE(X)
+#undef X
+#define X(k) q##k = vec_madd(w##k, w##k, q##k); D[i / 4 + k] = q##k;
+            TWICE(X)
+#undef X
+#undef TWICE
+            least = i ? vec_min(least, vec_min(q0, q1)) : vec_min(q0, q1);
+        }
+        F32 k[8] __attribute__((aligned(16)));
+        least = vec_min(least, vec_sld(least, least, 8)); wide = vec_max(wide, vec_sld(wide, wide, 8)); vec_st(vec_min(least, vec_sld(least, least, 4)), 0, k); vec_st(vec_max(wide, vec_sld(wide, wide, 4)), 0, k + 4);
+        // what the rough way may be off by: some last places of the largest numbers in it
+        const float coarse = __builtin_fabsf(qx) + __builtin_fabsf(qy) + __builtin_fabsf(qz) + root(k[4]);
+        const auto upTo = [&](float d) { const float r = root(d); const float s = r + (coarse + 3 * r) * 1.9073486e-6f; return s * s; };
+        float limit = upTo(near ? 0.0f : float(k[0])); all = sign >> 31 || !(limit < 1e30f) || !(float(k[0]) < 1e30f);
+        if (!all) {
+            const auto next = [&] { if (near) limit = upTo(best > window * window ? best : window * window); for (int j = 0; j < 4; j++) k[j] = limit; return (VF)vec_ld(0, reinterpret_cast<const float*>(k)); };
+            piece(0); VF most = next(); const F32* one = reinterpret_cast<const F32*>(D);
+            for (int32_t i = 0; i < n; i += 4) if (vec_any_le(D[i / 4], most))
+                for (int32_t j = i ? i : 1; j < i + 4 && j < n; j++) if (one[j] <= limit && piece(j) && near) most = next();
+        }
+    }
+    if (all) for (int32_t i = 0; i < n; i++) piece(i);
+    return best > 0.0f ? float(1.0 / root(double(best)) * best) : 0.0f;
+}

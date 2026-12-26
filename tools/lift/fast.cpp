@@ -22,6 +22,7 @@ struct Words { uint8_t b[16]; Words(u32 a, u32 b_, u32 c, u32 d) { u32 v[4] = {a
 #include "../../out/lift/fast_math_host.inc"
 }
 u32 fast_sway(u32 a, u32 b, u32 c) { return second::fast_sway(a, b, c); } u32 fast_plants(u32 a, u32 b, u32 c) { return second::fast_plants(a, b, c); }
+float fast_path(u32 a, u32 b, u32 c, u32 d, float e) { return second::fast_path(a, b, c, d, e); }
 u32 fast_concat(u32 a, u32 b, u32 c) { return second::fast_concat(a, b, c); } u32 fast_inverse(u32 a, u32 b, u32 c) { return second::fast_inverse(a, b, c); }
 u32 fast_turn(u32 a, u32 b, u32 c) { return second::fast_turn(a, b, c); } u32 fast_skin(u32 a, u32 b, u32 c, u32 d) { return second::fast_skin(a, b, c, d); }
 
@@ -44,7 +45,7 @@ int main(int c, char** v) {
         } printf("root: %d of %d differ\n", bad, n); return bad != 0;
     } const int runs = c > 2 ? atoi(v[2]) : 400; int bad = 0; long long total = 0;
     const int only = c > 3 ? atoi(v[3]) : -1;
-    for (int f = 0; f < 15; f++) if ((f < 9 || f > 12) && (only < 0 || f == only)) for (int n = 0; n < (f == 3 ? runs / 4 + 1 : runs); n++) {
+    for (int f = 0; f < 16; f++) if ((f < 9 || f > 12) && (only < 0 || f == only)) for (int n = 0; n < (f == 3 ? runs / 4 + 1 : runs); n++) {
         u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
         for (size_t i = 0; i < 0x40000; i += 4) { u32 x = u32(q = mix(q)); memcpy(&M[i], &x, 4); }
         u32 a = 0, b = 0, d = 0, e4 = 0; const u32 B = 0x80C00000u; bool words = false;
@@ -72,7 +73,19 @@ int main(int c, char** v) {
             for (u32 i = 0; i < 3 * n; i++) { num(V + 4 * i, some()); *ram(N + i) = uint8_t(rnd(256)); } for (u32 i = 0; i < 12 * 40; i++) num(e4 + 4 * i, some());
             u32 last = 0; for (u32 i = 0; i < n; i++) { if (rnd(3)) last = rnd(40) << 24 | rnd(40) << 16 | (rnd(3) ? rnd(16385) : 16384 - rnd(20)); w(K + 4 * i, last); }
         }
-        if (f > 12) {   // a field of plants
+        float reach = 0; if (f == 15) {  // a path: smooth or with corners, on whole numbers often, so that two pieces are as near as each other
+            auto w = [&](u32 at, u32 x) { x = __builtin_bswap32(x); memcpy(ram(at), &x, 4); }; const u32 kind = rnd(30) ? 1 + rnd(4) : rnd(6), P = B + 0x1000 + 4 * rnd(32), n = rnd(4) ? 5 + rnd(250) : rnd(9); a = B + 0x100 + 4 * rnd(4); b = B + 0x200 + 4 * rnd(4); d = rnd(6) ? B + 0x300 : 0; e4 = rnd(8) ? B + 0x400 : 0;
+            const u32 strides[6] = {12, 20, 28, 28, 48, 12}, places[6] = {0, 8, 16, 16, 0, 0}, lengths[6] = {4, 4, 12, 4, 36, 4}; w(a, (kind | (rnd(4) == 0 ? 0x8000 : 0)) << 16 | n); w(a + 8, P);
+            const bool whole = rnd(2); const float step = whole ? 1 : rnd(2) ? 0.3f : 25.f, off = rnd(2) ? 0 : float(int(rnd(20001)) - 10000); float x[3] = {off, off * 0.1f, -off}, dir[3] = {1, 0, 0}, sofar = 0; vector<float> pts;
+            for (u32 i = 0; i < n; i++) {
+                for (int k = 0; k < 3; k++) { num(P + strides[kind] * i + places[kind] + 4 * k, x[k]); pts.push_back(x[k]); }
+                if (!whole || rnd(3) == 0) for (int k = 0; k < 3; k++) dir[k] = whole ? float(int(rnd(3)) - 1) : dir[k] * 0.9f + float(int(rnd(2001)) - 1000) * 4e-4f;
+                const float l = step * sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]); sofar += l; num(P + strides[kind] * i + lengths[kind], rnd(200) ? sofar : 0); for (int k = 0; k < 3; k++) x[k] += dir[k] * step;
+            }
+            const u32 by = n ? rnd(n) : 0; for (int k = 0; k < 3; k++) num(b + 4 * k, (n ? pts[3 * by + k] : 0) + (whole ? float(int(rnd(7)) - 3) * (rnd(2) ? 1 : 0.5f) : float(int(rnd(2001)) - 1000) * 1e-3f * step * (1 << rnd(6))));
+            if (e4) num(e4, sofar * 0.01f * rnd(101)); reach = rnd(2) ? 0 : rnd(5) == 0 ? -1 : step * 0.1f * rnd(200);
+        }
+        if (f == 13 || f == 14) {   // a field of plants
             auto w = [&](u32 at, u32 x) { x = __builtin_bswap32(x); memcpy(ram(at), &x, 4); }; const u32 O = a = B + 0x100 + 4 * rnd(4), list = B + 0x1000 + 4 * rnd(4), count = rnd(12) ? rnd(70) : 0; u32 to = B + 0x2000 + 4 * rnd(4); b = 0x1001; d = 0x1002;
             for (int i = 0; i < 21; i++) num(0x80732D48u + 4 * i, float(int(rnd(2001)) - 1000) * 1e-3f); w(O + 1424, list); w(O + 1428, count); num(O + 1992, float(rnd(100000)) * 0.01f); num(O + 1996, float(rnd(1000)) * 1e-4f); num(O + 2000, float(rnd(1000)) * 1e-3f); num(O + 2004, float(rnd(1000)) * 1e-3f);
             const float far = float(100 + rnd(900)); for (int i = 0; i < 12; i++) num(O + 1256 + 4 * i, i % 4 == 3 ? some() * 100 : (i % 5 == 0 ? 1 : 0) + some() * 0.3f); if (rnd(20) == 0) for (int i = 0; i < 4; i++) num(O + 1256 + 4 * i, 0);
@@ -97,14 +110,17 @@ int main(int c, char** v) {
             w(b + 176, rnd(12) ? 0 : 1 + rnd(3)); for (u32 o : {216u, 220u}) { if (rnd(2)) { w(b + o, B + 0x40 + (o - 216) * 4); for (int s = 0; s < 3; s++) w(B + 0x40 + (o - 216) * 4 + 4 * s, sound()); } else w(b + o, 0); }
         }
         static Run* r; delete r; r = new Run(L, none, 1); Run& R = *r; for (size_t i = 0; i < 0x40000; i++) R.gm.w[0x80C00000u + u32(i)] = M[words ? i ^ 3 : i];
-        for (u32 i = 0x80800000u; i < 0x80806000u; i++) if (f == 5 || f == 14) R.gm.w[i] = L.mem[i - game::MEM1];
+        for (u32 i = 0x80800000u; i < 0x80806000u; i++) if (f == 5 || f >= 14) R.gm.w[i] = L.mem[i - game::MEM1];
         if (f == 14) for (u32 i = 0x8069A8F8u; i < 0x8069A910u; i++) R.gm.w[i] = L.mem[i - game::MEM1];
-        if (f > 12) { for (u32 i = 0; i < 128; i++) R.gm.w[0x80732D48u + i] = s_waves[i]; s_tolds = 0; const u32 S = 0x80400000u;   // and its table of sines, where nothing of this runs
+        if (f == 13 || f == 14) { for (u32 i = 0; i < 128; i++) R.gm.w[0x80732D48u + i] = s_waves[i]; s_tolds = 0; const u32 S = 0x80400000u;   // and its table of sines, where nothing of this runs
             if (n == 0) for (u32 i = 0; i < 65536; i++) { float x = float(sin(double(3.141592025756836f * (2.0f * float(i)) / 65536.0f))); u32 y; memcpy(&y, &x, 4); y = __builtin_bswap32(y); memcpy(&L.mem[S - game::MEM1 + 4 * i], &y, 4); }
             for (int k = 0; k < 4; k++) R.gm.w[game::SDA - 10752 + k] = uint8_t(S >> (24 - 8 * k)); }
         for (int i = 0; i < 32; i++) { R.g.r[i] = 0x1000 + i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.ctr = 0; R.g.gk = 0; for (u32& x : R.g.gq) x = 0;
-        R.g.r[1] = 0x80DF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.r[5] = d; R.g.r[6] = e4; if (f == 8) for (u32 i = 0; i < 0x10000; i++) if (i >= ((game::SDA - 6328) & 0xFFFF) && i < ((game::SDA - 6312) & 0xFFFF)) R.gm.w[(game::SDA - 6320 & ~0xFFFFu) + i] = s_small[i];
+        R.g.r[1] = 0x80DF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.r[5] = d; R.g.r[6] = e4; if (f == 15) R.g.f[1] = R.g.p[1] = reach; if (f == 8) for (u32 i = 0; i < 0x10000; i++) if (i >= ((game::SDA - 6328) & 0xFFFF) && i < ((game::SDA - 6312) & 0xFFFF)) R.gm.w[(game::SDA - 6320 & ~0xFFFFu) + i] = s_small[i];
         u32 pc = game::FAST[f]; long steps = 0; try { while (pc != 0x80000100u && steps < 4000000) { if (u32 w = game::be32(&L.mem[pc - game::MEM1]); w >> 26 == 31 && (w >> 1 & 1023) == 1014) { for (u32 i = 0; i < 32; i++) R.gm.w[(u32(R.g.r[w >> 11 & 31]) & ~31u) + i] = 0; pc += 4; } else if (w == 0x44000002u) pc += 4; else pc = R.guest(pc); steps++; R.gw.clear(); } } catch (Bad& e) { printf("%d: %s at %08X\n", f, e.s.c_str(), pc); return 1; }
+       if (f == 15) { const float o = ((float (*)(u32, u32, u32, u32, float))ps3_fast[f])(a, b, d, e4, reach), g = float(R.g.f[1]); if (!(fabsf(o - g) <= 1e-6f * fabsf(g)) && bad++ < 12) printf("run %d: %g away, the game says %g\n", n, o, g);
+            for (u32 at : {d, e4}) if (at) for (int k = 0; k < (at == d ? 3 : 1); k++) { u32 x = 0, y = 0; for (int j = 0; j < 4; j++) { x = x << 8 | *ram(at + 4 * k + j); y = y << 8 | R.gm.w[at + 4 * k + j]; } if (at == e4 ? !(fabsf(fl(x) - fl(y)) <= 1e-6f * fabsf(fl(y)) || x == y) : x != y && fl(x) != fl(y)) { if (bad++ < 12) printf("run %d: %s %d is %.9g, the game's %.9g (kind %08X, reach %g)\n", n, at == d ? "place" : "length", k, fl(x), fl(y), game::be32(ram(a)), reach); break; } }
+            total += steps; if (n == 0) printf("function %d: %ld instructions of the game's\n", f, steps); continue; }
        const u32 back = ((u32 (*)(u32, u32, u32, u32))ps3_fast[f])(a, b, d, e4); total += steps; string why;
         if ((f == 0 || f == 2 || f == 6) && back != u32(R.g.r[3])) why = "gives back " + to_string(back) + ", the game's " + to_string(u32(R.g.r[3]));
         for (size_t i = 0; i < 0x40000 && why.empty(); i++) if (R.gm.w[0x80C00000u + u32(i)] != M[words ? i ^ 3 : i]) { if (f > 12 && close(R, u32(i) & ~3u, f)) { i |= 3; continue; } if (f >= 5 && i % 4 == 0 && !(R.gm.w[0x80C00000u + u32(i)] & 127) && !(M[i] & 127) && !M[i + 1] && !M[i + 2] && !M[i + 3]) continue;  /* +0 and -0 */ char t[80]; snprintf(t, 80, "byte %zx: %02X, the game's %02X", i, M[words ? i ^ 3 : i], R.gm.w[0x80C00000u + u32(i)]); why = t; }

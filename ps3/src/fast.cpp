@@ -149,5 +149,5 @@ uint32_t echo(uint32_t sides, uint32_t state, uint32_t) {
 }
 }
 
-uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_turn(uint32_t, uint32_t, uint32_t), fast_skin(uint32_t, uint32_t, uint32_t, uint32_t), fast_sway(uint32_t, uint32_t, uint32_t), fast_plants(uint32_t, uint32_t, uint32_t);   // fast_math.cpp
-extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)unpack, (void*)echo, (void*)zero, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_skin, (void*)changed, (void*)changed, (void*)changed, (void*)changed, (void*)fast_sway, (void*)fast_plants};
+uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_turn(uint32_t, uint32_t, uint32_t), fast_skin(uint32_t, uint32_t, uint32_t, uint32_t), fast_sway(uint32_t, uint32_t, uint32_t), fast_plants(uint32_t, uint32_t, uint32_t); float fast_path(uint32_t, uint32_t, uint32_t, uint32_t, float);   // fast_math.cpp
+extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)unpack, (void*)echo, (void*)zero, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_skin, (void*)changed, (void*)changed, (void*)changed, (void*)changed, (void*)fast_sway, (void*)fast_plants, (void*)fast_path};
