@@ -33,6 +33,13 @@ void loadGame() {
     if (!game::load_dol(im, file.get(), n)) ps3_fatal("%s", im.error);
     ps3_fill_places(game::MEM1, game::IMAGE_END);
 }
+// debug/arena.txt: the first place to fight in (the only one a new game has) becomes this one, 1 to 6
+void otherArena() {
+    FILE* f = fopen(PS3_USRDIR "/debug/arena.txt", "r"); if (!f) return;
+    unsigned n = 0; const int r = fscanf(f, "%u", &n); fclose(f); if (r != 1 || n > 6) return;
+    for (unsigned k = 0; k < 2; k++) at<uint16_t>(game::MISSIONS + 10 * (87 + k) + 2) = at<uint16_t>(game::MISSIONS + 10 * (87 + 2 * n + k) + 2);
+    ps3_log("[ps3] the first arena is number %u, as asked\n", n);
+}
 // debug/mission.txt: a new game begins with this one of the game's 116 missions, to try out levels without playing up to them
 void swapMission() {
     FILE* f = fopen(PS3_USRDIR "/debug/mission.txt", "r"); if (!f) return;
@@ -64,7 +71,7 @@ void* run(void*) {
     ps3_start_runtime();
     if (!ps3_map_memory()) return nullptr;
     if (!import_files()) ps3_quit("no game to play");
-    loadGame(); ps3_start_shared_block(); lowMemory(); swapMission();
+    loadGame(); ps3_start_shared_block(); lowMemory(); swapMission(); otherArena();
     ps3_log("[ps3] the game is in memory\n");
     kernel_start(); hw_start(); ios_start(); gx::start();
     pthread_t w; pthread_create(&w, nullptr, watch, nullptr);
