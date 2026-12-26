@@ -44,7 +44,7 @@ void dirty_mark(uint32_t, uint32_t);
 void spu_vtx_join(void);
 void rsx_ring_release(void);
 extern unsigned long long g_spu_join_ticks, g_ring_wait_ticks, g_flip_wait_ticks;
-extern uint64_t g_ring_wraps, g_kept_hits, g_kept_made, g_kept_changed, g_kept_full, g_spu_jobs;
+extern uint64_t g_ring_wraps, g_kept_hits, g_kept_made, g_kept_changed, g_kept_full, g_spu_jobs, g_spu_signals;
 extern uint64_t g_ppu_draws, g_ppu_verts, g_spu_too_big;
 extern uint32_t g_keep_used;
 void gx_render_texture_cost(char* out, unsigned n);
@@ -482,6 +482,7 @@ void housekeeping() {
         if (n0 && n) ps3_log("[gx] left to the main processor a picture: %.1f shapes, %.0f points; %.1f shapes were more than one job\n", double(q[0] - ppu[0]) / double(n), double(q[1] - ppu[1]) / double(n), double(q[2] - ppu[2]) / double(n));
         std::memcpy(ppu, q, sizeof ppu);
         { char left[400]; gx_render_left(left, sizeof left); if (left[0]) ps3_log("[gx] their formats:%s\n", left); }
+        { static uint64_t w; if (n0 && n) ps3_log("[gx] calls to wake the SPUs: %.1f a picture\n", double(g_spu_signals - w) / double(n)); w = g_spu_signals; }
         std::memcpy(kept, k, sizeof kept);
         std::memcpy(was, now, sizeof was); n0 = frames;
     }
