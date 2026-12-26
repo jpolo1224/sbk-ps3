@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <sysutil/sysutil.h>
 #include <unistd.h>
+extern std::atomic<bool> g_sound_record;  // sound.cpp
 
 uint64_t kernel_idle(), dsp_frames();
 void ps3_free_memory(unsigned* system, unsigned* own);
@@ -397,6 +398,7 @@ void housekeeping() {
     }
     s_slow = {}; s_over20 = s_over30 = 0;
     if (!std::remove("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/light.txt")) g_light_report = 1;
+    if (!std::remove(PS3_USRDIR "/debug/sound.txt")) g_sound_record = true;
     static unsigned reports;
     if (reports++ < 6 || reports % 30 == 0) { mkw_renderer_stats(text, sizeof text); ps3_log("%s\n", text); }
     report = t; shown = frames;

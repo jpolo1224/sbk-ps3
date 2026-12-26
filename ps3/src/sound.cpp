@@ -2,6 +2,8 @@
 // Based on mkwps3's audio_backend_ps3.cpp (rooklz, GPL-3.0).
 #include "ps3_runtime.h"
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <pthread.h>
 #include <unistd.h>
@@ -70,9 +72,22 @@ void sound_start(uint32_t rate) {
     pthread_detach(t); s_up = true;
     ps3_log("[sound] on, %u frames a second\n", unsigned(rate));
 }
+// debug/sound.txt: the next 30 seconds as the game mixed them, for debug/sound.raw (16 bits, two sides, big end first)
+std::atomic<bool> g_sound_record{false};
+static void record(const int16_t* s, uint32_t frames) {
+    constexpr uint32_t MOST_FRAMES = 32000 * 30;
+    static int16_t* kept; static uint32_t n;
+    if (!kept) { kept = static_cast<int16_t*>(std::malloc(MOST_FRAMES * 4)); n = 0; if (!kept) { g_sound_record = false; return; } }
+    for (uint32_t i = 0; i < frames && n < MOST_FRAMES; i++, n++) { kept[n * 2] = s[i * 2 + 1]; kept[n * 2 + 1] = s[i * 2]; }
+    if (n < MOST_FRAMES) return;
+    if (FILE* f = std::fopen(PS3_USRDIR "/debug/sound.raw", "wb")) { std::fwrite(kept, 4, n, f); std::fclose(f); }
+    std::free(kept); kept = nullptr; g_sound_record = false;
+    ps3_log("[sound] 30 seconds are in debug/sound.raw\n");
+}
 // The Wii's sound chip takes the right side first
 void sound_push(const uint8_t* data, uint32_t bytes) {
     const int16_t* s = reinterpret_cast<const int16_t*>(data);
+    if (g_sound_record) record(s, bytes / 4);
     push(bytes / 4, [s](size_t i, int16_t* f) { f[0] = s[i * 2 + 1]; f[1] = s[i * 2]; });
 }
 uint32_t ps3_sound_gaps() { return s_gaps; }
