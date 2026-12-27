@@ -20,8 +20,8 @@ Play a level or two, then [open an issue](https://github.com/jpolo1224/sbk-ps3/i
 - **A check of your game files.** A damaged file is named, so it can't leave you stuck on a loading screen.
 - **720p widescreen,** at the game's own 30 FPS target.
 - **The whole game's controls on a PS3 controller.** One button swings the sword, and the game shows PlayStation buttons on screen.
-- **A settings menu.** Press Select and Start together at any time for the language, volume, vibration, stick dead zone, and to change what each button does.
-- **English, French, Spanish, German, Italian and Japanese.** The game follows your console's language, or you can choose one in the settings.
+- **A settings menu.** Press Select and Start together at any time for the volume, vibration, stick dead zone, and to change what each button does.
+- **English, French, Spanish, German, Italian and Japanese.** A new save starts in your console's language, and you can change it in the game's own Options.
 - **Battle mode for up to four players,** with a controller for each.
 
 ## What you need
