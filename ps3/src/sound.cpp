@@ -66,6 +66,7 @@ template <class F> bool push(size_t frames, F frame) {
 }
 
 static uint32_t s_portId;
+void ps3_sound_volume(float v) { s_gain = v; }
 void ps3_sound_quiet() { if (s_up) audioPortStop(s_portId); }
 void sound_start(uint32_t rate) {
     static bool tried = false;

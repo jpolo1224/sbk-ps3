@@ -1,6 +1,7 @@
 // A PS3 controller as a Wii Remote with a Nunchuk: what the game's own pad library asks its driver for. The driver tells the
 // library about controllers and new samples through functions of the library's, which run as interrupts do (kernel_call).
 #include "ps3_runtime.h"
+#include "menu.h"
 #include <cmath>
 #include <cstdio>
 #include <io/pad.h>
@@ -11,11 +12,39 @@ constexpr int G = 100;  // what one g reads as
 constexpr uint32_t NUNCHUK = 1, NOTHING = 253;
 constexpr int PLAYERS = 4;
 struct Player {
-    int from; bool here, told, motor, runs; padData pad; uint64_t swing;     // from: which of the PS3's controllers, -1 for none
+    int from; bool here, told, motor, runs; padData real, pad; bool swung, shook; uint64_t swing, shake;     // from: which of the PS3's controllers, -1 for none
     uint32_t sampling, connect, extension, format, pointer;
 } s_player[PLAYERS] = {{-1}, {-1}, {-1}, {-1}};
 bool s_up, s_taken; int s_copies = -1;
-int stick(unsigned v) { const int x = int(v & 255) - 128; return x > -14 && x < 14 ? 0 : x * 3 / 4; }
+int stick(unsigned v) { const int x = int(v & 255) - 128, dead = set[S_DEAD] * 128 / 100; return x > -dead && x < dead ? 0 : x * 3 / 4; }
+bool does(const padData& p, int act) {
+    if (p.len <= 0) return false;
+    const unsigned on[] = {p.BTN_CROSS, p.BTN_CIRCLE, p.BTN_SQUARE, p.BTN_TRIANGLE, p.BTN_L1, p.BTN_R1, p.BTN_L2, p.BTN_R2};
+    for (int i = 0; i < 8; i++) if (on[i] && set[S_CROSS + i] == act) return true;
+    return false;
+}
+// Select and Start together open the settings. The game is told of nothing while they are open, but is paused first when a
+// level is being played.
+bool inLevel() { return at(0x80803D90u) != 0; }
+bool paused() { return at(0x80804390u) != 0; }     // the pause menu
+constexpr int PAUSES = 8;
+void settingsMenu() {
+    static int since; static bool swallow, pause; const padData p = s_player[0].pad; const bool both = p.len > 0 && p.BTN_SELECT && p.BTN_START;
+    unsigned m = both ? M_OPEN : 0;
+    if (p.len > 0) {
+        const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128;
+        if (p.BTN_UP || y < -70) m |= M_UP; if (p.BTN_DOWN || y > 70) m |= M_DOWN; if (p.BTN_LEFT || x < -70) m |= M_LEFT; if (p.BTN_RIGHT || x > 70) m |= M_RIGHT;
+        if (p.BTN_CROSS) m |= M_OK; if (p.BTN_CIRCLE) m |= M_BACK; if (p.BTN_L1) m |= M_PREV; if (p.BTN_R1) m |= M_NEXT;
+    }
+    const bool was = menu_open; menu_input(m); if (menu_open && !was) since = 0;
+    if (menu_open || was) swallow = true; else if (!m && !p.BTN_START && !p.BTN_SELECT) swallow = false;  // what closed it is not the game's
+    if (!swallow) return;
+    std::memset(&s_player[0].pad, 0, sizeof p); s_player[0].pad.len = p.len; s_player[0].pad.ANA_L_H = s_player[0].pad.ANA_L_V = 128;
+    if (!menu_open) return;
+    if (since == 6) pause = inLevel() && !paused();
+    if (pause && since >= 6 && since < 6 + PAUSES) s_player[0].pad.BTN_START = 1;
+    if (since < 6 + PAUSES) since++;
+}
 void read() {
     static bool begun; if (!begun) { begun = true; ps3_log("[pad] controllers: %x\n", unsigned(ioPadInit(7))); }
     if (s_copies < 0) {     // debug/players.txt: so many players, those without a controller of their own do what the first one does
@@ -32,19 +61,21 @@ void read() {
     }
     for (int k = 0; k < PLAYERS; k++) {
         Player& p = s_player[k]; const bool copy = k && p.from < 0 && k < s_copies && s_player[0].here, here = p.from >= 0 || copy;
-        if (here != p.here) { p.here = here; p.runs = false; std::memset(&p.pad, 0, sizeof p.pad); ps3_log("[pad] player %d's controller %s\n", k + 1, here ? "here" : "gone"); }
+        if (here != p.here) { p.here = here; p.runs = false; std::memset(&p.pad, 0, sizeof p.pad); p.real = p.pad; ps3_log("[pad] player %d's controller %s\n", k + 1, here ? "here" : "gone"); }
         if (!here) continue;
-        const bool was = p.pad.BTN_SQUARE;
         if (copy) p.pad = s_player[0].pad;
-        else if (ioPadGetData(p.from, &now) == 0 && now.len > 0) p.pad = now;
+        else { if (ioPadGetData(p.from, &now) == 0 && now.len > 0) p.real = now; p.pad = p.real; }     // it only tells of changes
         if (s_taken) std::memset(&p.pad, 0, sizeof p.pad);
-        if (p.pad.BTN_SQUARE && !was) p.swing = ticks();
-        if (!copy && p.runs != (p.motor && !s_taken)) { p.runs = !p.runs; padActParam a; std::memset(&a, 0, sizeof a); a.small_motor = p.runs; a.large_motor = p.runs ? 160 : 0; ioPadSetActDirect(p.from, &a); }
+        if (!k) settingsMenu();
+        else if (menu_open) { std::memset(&p.pad, 0, sizeof p.pad); }
+        const bool swing = does(p.pad, ACT_SWING), shake = does(p.pad, ACT_SHAKE);
+        if (swing && !p.swung) p.swing = ticks(); if (shake && !p.shook) p.shake = ticks(); p.swung = swing; p.shook = shake;
+        if (!copy && p.runs != (p.motor && !s_taken && !menu_open && set[S_RUMBLE])) { p.runs = !p.runs; padActParam a; std::memset(&a, 0, sizeof a); a.small_motor = p.runs; a.large_motor = p.runs ? 160 * set[S_RUMBLE_SIZE] / 100 : 0; ioPadSetActDirect(p.from, &a); }
     }
 }
 uint16_t buttons(const padData& p) {
     uint16_t b = 0; if (p.len <= 0) return 0;
-    if (p.BTN_CROSS) b |= A; if (p.BTN_CIRCLE || p.BTN_R1 || p.BTN_R2) b |= B; if (p.BTN_L1 || p.BTN_L2) b |= Z; if (p.BTN_TRIANGLE) b |= C;
+    if (does(p, ACT_A)) b |= A; if (does(p, ACT_B)) b |= B; if (does(p, ACT_Z)) b |= Z; if (does(p, ACT_C)) b |= C;
     if (p.BTN_START) b |= PLUS; if (p.BTN_SELECT) b |= MINUS; if (p.BTN_L3) b |= ONE; if (p.BTN_R3) b |= TWO;
     if (p.BTN_UP) b |= UP; if (p.BTN_DOWN) b |= DOWN; if (p.BTN_LEFT) b |= LEFT; if (p.BTN_RIGHT) b |= RIGHT;
     return b;
@@ -102,7 +133,9 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     if (p.swing && t < 0.2) { const double k = std::sin(t / 0.2 * 2 * 3.14159265); x = int(-250 * k); y = int(150 * k); z = G + int(350 * k); }
     at<int16_t>(s + 2) = int16_t(x); at<int16_t>(s + 4) = int16_t(y); at<int16_t>(s + 6) = int16_t(z);
     at<uint8_t>(s + 0x28) = NUNCHUK; at<int8_t>(s + 0x29) = 0;
-    at<int16_t>(s + 0x2E) = G;
+    // the Nunchuk: a short shake, forward and back
+    const double n = double(ticks() - p.shake) / double(TICKS), j = p.shake && n < 0.2 ? std::sin(n / 0.2 * 2 * 3.14159265) : 0;
+    at<int16_t>(s + 0x2A) = int16_t(300 * j); at<int16_t>(s + 0x2E) = int16_t(G + int(300 * j));
     if (p.pad.len > 0) { at<int8_t>(s + 0x30) = int8_t(stick(p.pad.ANA_L_H)); at<int8_t>(s + 0x31) = int8_t(-stick(p.pad.ANA_L_V)); }
     return false;
 }

@@ -54,6 +54,7 @@ static u32 s_tex_frame;    /* bumped per presented frame for hash throttling */
 /* ------------------------------------------------------------------ */
 
 #include "texture_decode.h"
+#include "pad_pictures.h"
 #include "efb_copy.h"
 
 #include "tex_chain.h"
@@ -136,6 +137,7 @@ typedef struct {
     u32   check_frame;          /* when the bytes were last looked at */
     u32   made;                 /* which decode this is */
     u8    stale;                /* the bytes changed: decode again */
+    u8    pads;                 /* buttons were drawn into it (pad_pictures.c) */
     int   hd;                   /* its picture in a texture pack, or -1 */
     u32   tlut;                 /* palette selector -- same address + different
                                  * palette is a DIFFERENT texture (character
@@ -651,7 +653,7 @@ static TexEntry *texcache_get(const BPTexture *t, const BPState *bp)
             const u64 cost0 = tex_clock();
             u32 pitch = tex_pitch_for(t->width);
             u32 *pixels;
-            e->kept = TEX_FULL; e->painted = 0;
+            e->kept = TEX_FULL; e->painted = 0; e->pads = 0;
             pixels = tex_make_native(t, bp, e);
             if (pixels) pitch = 0;
             else {
@@ -667,6 +669,8 @@ static TexEntry *texcache_get(const BPTexture *t, const BPState *bp)
                 /* Let go at once when it cannot be: the entry is not marked as
                  * holding anything, so every draw would come here again. */
                 if (drc != 0 || rsxAddressToOffset(pixels, &e->offset) != 0) { rsxFree(pixels); return NULL; }
+                if (mem_valid_span(t->address) >= tex_image_bytes((GXTextureFormat)t->format, t->width, t->height))
+                    e->pads = (u8)pad_pictures((const u8 *)mem_ptr(t->address), t->format, t->width, t->height, pixels, pitch);
                 e->mips = 1;
             }
             e->pitch = pitch;
@@ -2625,6 +2629,17 @@ void gx_render_frame_begin(void)
     rsx_fence_emit(s_tex_frame + 1u);
     s_tex_frame++;
     tex_quarantine_reap(s_tex_frame, 0);
+    {   /* other buttons were chosen in the settings: the pictures that show them are made again */
+        static u32 asked; unsigned i;
+        if (g_pad_pictures_asked != asked) {
+            asked = g_pad_pictures_asked;
+            for (i = 0; i < TEXCACHE_SLOTS; i++) {
+                TexEntry *e = &s_texcache[i];
+                if (!e->valid || !e->pads) continue;
+                tex_quarantine_push(e->pixels); e->pixels = NULL; e->valid = 0;
+            }
+        }
+    }
     if (s_tex_frame % 600u == 0) {      /* for tests: debug/full.txt, the KB of graphics memory to leave */
         FILE *f = fopen("/dev_hdd0/game/SBKPS3001/USRDIR/debug/full.txt", "r");
         unsigned leave = 0, took = 0, size, old = 0, i;

@@ -4,6 +4,7 @@
 #include "import.h"
 #include "ios.h"
 #include "ps3_runtime.h"
+#include "menu.h"
 #include <cstdio>
 #include <cstdlib>
 #include <malloc.h>
@@ -73,7 +74,7 @@ void* run(void*) {
     if (!import_files()) ps3_quit("no game to play");
     loadGame(); ps3_start_shared_block(); lowMemory(); swapMission(); otherArena();
     ps3_log("[ps3] the game is in memory\n");
-    kernel_start(); hw_start(); ios_start(); gx::start();
+    settings_load(); kernel_start(); hw_start(); ios_start(); gx::start();
     pthread_t w; pthread_create(&w, nullptr, watch, nullptr);
     static CpuContext cpu; cpu.gpr[1] = 0x81810000u - 0x20000u;
     ps3_log("[ps3] entering the game\n");
