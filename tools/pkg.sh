@@ -11,7 +11,7 @@ ART=${ART:-$R/art}  # another folder and name for a release: ART=... NAME="..." 
 cp "$ART/ICON0.PNG" "$D/"; if [ -f "$ART/PIC1.PNG" ]; then cp "$ART/PIC1.PNG" "$D/"; fi
 python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" SBKPS3001 "${NAME:-stest}"
 # the SPU's program must be the one made from this source: tools/vtx_spu.sum has the source's sum and the program's
-[ "$(cat "$R"/ps3/gx/spu/* | md5 -q) $(md5 -q "$R/out/vtx_spu.elf")" = "$(cat "$R/tools/vtx_spu.sum")" ] || { echo "out/vtx_spu.elf does not belong to ps3/gx/spu"; exit 1; }
+[ "$(cat "$R"/ps3/gx/spu/* "$R/ps3/gx/src/video/rsx/spu_vtx_shared.h" | md5 -q) $(md5 -q "$R/out/vtx_spu.elf")" = "$(cat "$R/tools/vtx_spu.sum")" ] || { echo "out/vtx_spu.elf does not belong to ps3/gx/spu"; exit 1; }
 cp "$R/out/vtx_spu.elf" "$D/USRDIR/"
 part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
 { echo "${NAME:-stest}. Source code: https://github.com/jpolo1224/${REPO:-stest}"
