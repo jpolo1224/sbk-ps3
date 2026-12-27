@@ -7,7 +7,7 @@ template <class T> T big(const uint8_t* p) { uint8_t b[sizeof(T)]; for (size_t i
 template <class T> void big(uint8_t* p, T v) { uint8_t b[sizeof(T)]; memcpy(b, &v, sizeof(T)); for (size_t i = 0; i < sizeof(T); i++) p[i] = b[sizeof(T) - 1 - i]; }
 template <class T> struct Vec { uint8_t b[16]; T get(int i) const { return big<T>(b + sizeof(T) * i); } void set(int i, T v) { big<T>(b + sizeof(T) * i, v); }
     template <class U> explicit operator Vec<U>() const { Vec<U> r; memcpy(r.b, b, 16); return r; } };
-template <class T> struct Be { uint8_t b[sizeof(T)]; operator T() const { return big<T>(b); } Be& operator=(T v) { big<T>(b, v); return *this; } Be& operator=(const Be& o) { return *this = T(o); } };
+template <class T> struct Be { uint8_t b[sizeof(T)]; Be() = default; Be(T v) { big<T>(b, v); } operator T() const { return big<T>(b); } Be& operator=(T v) { big<T>(b, v); return *this; } Be& operator=(const Be& o) { return *this = T(o); } };
 template <class T = uint32_t> Be<T>& at(uint32_t a) { return *reinterpret_cast<Be<T>*>(ram(a)); }
 typedef Vec<uint8_t> Hb;
 inline const uint8_t* line(const void* p) { return reinterpret_cast<const uint8_t*>(uintptr_t(p) & ~uintptr_t(15)); }
@@ -52,3 +52,11 @@ inline Hf vec_re(Hf a) { return each(a, [](float x) { return 1.0002f / x; }); } 
 inline Hi vec_cmpgt(Hf a, Hf b) { Hi r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? -1 : 0); return r; }
 inline Hf vec_sel(Hf a, Hf b, Vec<unsigned> m) { for (int i = 0; i < 16; i++) a.b[i] = a.b[i] & ~m.b[i] | b.b[i] & m.b[i]; return a; }
 inline bool vec_any_le(Hf a, Hf b) { for (int i = 0; i < 4; i++) if (a.get(i) <= b.get(i)) return true; return false; }
+// for ps3/src/movie.cpp
+template <class T, class F> Vec<T> every(Vec<T> a, Vec<T> b, F f) { Vec<T> r; for (int i = 0; i < int(16 / sizeof(T)); i++) r.set(i, T(f(int64_t(a.get(i)), int64_t(b.get(i))))); return r; }
+inline Hs vec_add(Hs a, Hs b) { return every(a, b, [](int64_t x, int64_t y) { return x + y; }); } inline Hs vec_sub(Hs a, Hs b) { return every(a, b, [](int64_t x, int64_t y) { return x - y; }); }
+inline Hi vec_add(Hi a, Hi b) { return every(a, b, [](int64_t x, int64_t y) { return x + y; }); } inline Hi vec_sub(Hi a, Hi b) { return every(a, b, [](int64_t x, int64_t y) { return x - y; }); }
+inline Hb vec_sub(Hb a, Hb b) { return every(a, b, [](int64_t x, int64_t y) { return x - y; }); } inline Hb vec_avg(Hb a, Hb b) { return every(a, b, [](int64_t x, int64_t y) { return (x + y + 1) >> 1; }); }
+inline Hb vec_xor(Hb a, Hb b) { return every(a, b, [](int64_t x, int64_t y) { return x ^ y; }); }
+inline Hs vec_sra(Hs a, Vec<uint16_t> n) { Hs r; for (int i = 0; i < 8; i++) r.set(i, int16_t(a.get(i) >> (n.get(i) & 15))); return r; } inline Hi vec_sra(Hi a, Vec<unsigned> n) { Hi r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) >> (n.get(i) & 31)); return r; }
+inline Hi vec_msum(Hs a, Hs b, Hi c) { Hi r; for (int i = 0; i < 4; i++) r.set(i, int32_t(uint32_t(int32_t(a.get(2 * i)) * b.get(2 * i)) + uint32_t(int32_t(a.get(2 * i + 1)) * b.get(2 * i + 1)) + uint32_t(c.get(i)))); return r; }

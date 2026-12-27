@@ -54,6 +54,8 @@ static int loops_test(Lift& L, int runs) {
     printf("loops: %d of %d differ, %lld instructions of the game's, %lld times found\n", bad, 2 * runs, total, found); return bad != 0;
 }
 
+// the movie player's have a test of their own (movie.cpp)
+u32 movie_turn(u32, u32) { return 0; } u32 movie_colours(u32, u32) { return 0; } u32 movie_squares(u32, u32, u32) { return 0; } u32 movie_one(u32, u32, u32) { return 0; } u32 movie_two(u32, u32, u32) { return 0; } u32 movie_8(u32) { return 0; } u32 movie_8_down(u32) { return 0; } u32 movie_8_right(u32) { return 0; } u32 movie_8_both(u32) { return 0; } u32 movie_16(u32) { return 0; } u32 movie_16_down(u32) { return 0; } u32 movie_16_right(u32) { return 0; } u32 movie_16_both(u32) { return 0; }
 #include "own_test.h"
 int main(int c, char** v) {
     static Lift L; if (!L.load(v[1])) return 1; L.run(); if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2])); if (c > 3 && atoi(v[3]) == 98) return loops_test(L, atoi(v[2])); static vector<u32> none;

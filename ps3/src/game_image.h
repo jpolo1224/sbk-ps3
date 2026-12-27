@@ -36,7 +36,11 @@ constexpr uint32_t MISSIONS = 0x80674F30u, MISSION_COUNT = 116;   // ten bytes e
 constexpr uint32_t FAST[] = {0x80004000u, 0x80004050u, 0x8009BFBCu, 0x80560070u, 0x8053D4C8u, 0x80548D8Cu, 0x80548EA8u, 0x80549174u, 0x803E0B34u,
                              0x8053D410u, 0x8053D440u, 0x8053D470u, 0x8053D49Cu,      // what says that memory has changed
                              0x801DD254u, 0x801DD650u,     // plants in the wind, and their matrices and colours
-                             0x800843A8u};   // how far a point is from a path; it takes a float too and gives one back
+                             0x800843A8u,    // how far a point is from a path; it takes a float too and gives one back
+                             // the movie player (movie.cpp), in the module: 64 numbers turned back, a picture's colours, squares alone,
+                             // on one other picture or on the mean of two, and how those are fetched: 8 or 16 wide, between lines or columns
+                             0x81820A48u, 0x8180048Cu, 0x81812C7Cu, 0x81813298u, 0x81813458u, 0x8180EFE8u, 0x8180F4C8u, 0x8180F95Cu, 0x8180FBA4u,
+                             0x81814438u, 0x81814A58u, 0x81814F18u, 0x81815378u};
 // Loops inside functions that ours stand in for: ours is called at `from` with these registers of the game's (31 at most, 0: no
 // more), and the game goes on at `to`, which counts on no register a call may change. They follow FAST in fast.cpp's list
 struct Loop { uint32_t from, to; uint8_t reg[6]; };
