@@ -29,6 +29,9 @@ bool Lift::load(const string& disc) {
     auto dol = rd(disc + "/sys/main.dol");
     if (!game::load_dol(im, dol.data(), dol.size())) { fprintf(stderr, "%s\n", im.error); return false; }
     // what is asked for ahead: tools/lift/ahead.h, or for a test LIFT_AHEAD=<file with "place distance" lines>
+    // the notice about the remote's strap (up to 20 seconds at every start): it goes on at once, as after a press
+    { auto change = [&](uint32_t at, uint32_t was, uint32_t is) { if (game::get32(&mem[at - game::MEM1]) == was) game::put32(&mem[at - game::MEM1], is); else fprintf(stderr, "%08X is not what it should be\n", at); };
+      change(0x8034A214u, 0x4081024Cu, 0x60000000u); change(0x8034A238u, 0x40820024u, 0x48000024u); }
     if (const char* name = getenv("LIFT_AHEAD")) { if (FILE* f = fopen(name, "r")) { char l[200]; unsigned p; int d; while (fgets(l, sizeof l, f)) if (sscanf(l, "%x %d", &p, &d) == 2) ahead[p].push_back(d); fclose(f); } }
     else for (auto& a : BY_DISTANCE) if (a.at) ahead[a.at].push_back(a.by);
     auto module = rd(disc + "/files/hbm_part.rso"), names = rd(disc + "/files/" + (const char*)&mem[game::MODULE_NAMES - game::MEM1]);

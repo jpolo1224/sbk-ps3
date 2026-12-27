@@ -127,6 +127,7 @@ struct Bar {
     ~Bar() { if (open) msgDialogAbort(); if (screen()) settle(); }
 };
 uint64_t room() {
+    if (FILE* f = fopen(PS3_USRDIR "/debug/room.txt", "r")) { unsigned mb = 0; const bool ok = fscanf(f, "%u", &mb) == 1; fclose(f); if (ok) return uint64_t(mb) << 20; }  // for a test: so many MB are free
     u64 all = 0, ours = 0;
     lv2syscall3(840, (u64)(uintptr_t)"/dev_hdd0", (u64)(uintptr_t)&all, (u64)(uintptr_t)&ours);
     return p1 ? 0 : ours;
@@ -209,6 +210,7 @@ bool copyGame(const std::string& from, const Wanted& wanted) {
         settle();  // the window is there before the slow part: a full disk takes long to say how much is free
         for (const File& f : files) part += uint64_t(std::max<int64_t>(sizeOf(to + f.path), 0));  // left by a copy that was cut off: written over
         fits = room() + part >= bytes + SPARE;
+        ps3_log("[import] %u MB free, %u MB left by a copy that was cut off: %s\n", unsigned(room() >> 20), unsigned(part >> 20), fits ? "enough" : "too little");
         if (fits) { mkdir(to.c_str(), 0777); for (const std::string& f : folders) { mkdir((to + f).c_str(), 0777); show(); } }
         if (fits) for (const File& f : files) {
             Sum sum; if (!(ok = ok && copy({from + f.path, f.size}, to + f.path, piece, bar, sum))) { ps3_log("[import] stopped at %s\n", f.path.c_str()); break; }
