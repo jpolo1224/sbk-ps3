@@ -7,12 +7,12 @@ R=$(cd "$(dirname "$0")/.." && pwd); B=$R/tools-local/ppu/bin/powerpc64-ps3-elf;
 mkdir -p "$D/USRDIR"
 "$B-strip" -o "$R/build/stripped.elf" "$R/out/EBOOT.BIN"
 printf '\x66' | dd of="$R/build/stripped.elf" bs=1 seek=7 conv=notrunc 2>/dev/null # strip forgets which system it is for
-ART=${ART:-$R/art}  # another folder and name for a release: ART=... NAME="..." tools/pkg.sh
+ART=${ART:-$R/art}  # another folder and name for a release: ART=... NAME="..." REPO=... tools/pkg.sh
 cp "$ART/ICON0.PNG" "$D/"; if [ -f "$ART/PIC1.PNG" ]; then cp "$ART/PIC1.PNG" "$D/"; fi
 python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" SBKPS3001 "${NAME:-stest}"
 cp "$R/out/vtx_spu.elf" "$D/USRDIR/"
 part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
-{ echo "stest. Source code: https://github.com/jpolo1224/stest"
+{ echo "${NAME:-stest}. Source code: https://github.com/jpolo1224/${REPO:-stest}"
   part "This port, and the renderer of mkwps3 by rooklz (GPL-3.0)" "$R/LICENSE"
   part "The renderer's notices" "$R/ps3/gx/THIRD-PARTY-NOTICES.md"
   part "PS3 compatibility code" "$R/ps3/compat/LICENSE"
