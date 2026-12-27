@@ -796,7 +796,8 @@ static void rsx_change_size(int lines)
 /* A picture the RSX has no time for is drawn with fewer columns and stretched
  * to the screen, until it has time again: a big effect costs a little sharpness
  * for a moment instead of dropped pictures. Only the columns drawn change; the
- * surfaces, their tiles and zcull stay as they are.
+ * surfaces, their tiles and zcull stay as they are. The game shows 30 pictures a
+ * second, so the RSX has 33 ms for each.
  * debug/narrow.txt holds a number of eighths, for tests. */
 volatile u32 g_rsx_last_behind;     /* ticks from a picture's last command to its end, for the latest one */
 u32 g_narrow_pictures, g_narrow_changes;
@@ -817,13 +818,13 @@ static void fit_width(void)
     else if (g_rsx_behind_count != seen) {
         seen = g_rsx_behind_count;
         /* A few late pictures are no trouble; it is when most of them are, for a while */
-        late  = took > 79800u * 31u / 2u ? late + 1u : late ? late - 1u : 0u;
-        early = eighths == 8u ? 0u : took * (eighths + 1u) / eighths < 79800u * 13u ? early + 1u : early ? early - 1u : 0u;
+        late  = took > 79800u * 27u ? late + 1u : late ? late - 1u : 0u;
+        early = eighths == 8u ? 0u : took * (eighths + 1u) / eighths < 79800u * 22u ? early + 1u : early ? early - 1u : 0u;
         since++;
         if (late >= 12u) {
             late = early = 0;
             /* One that takes far too long may go down to the Wii's own 640 columns */
-            if (eighths > least || (eighths > 4u && took > 79800u * 20u)) {
+            if (eighths > least || (eighths > 4u && took > 79800u * 36u)) {
                 /* Wider was too much again right away: stay at this one for longer each time */
                 hold = since > 900u ? 300u : hold < 2400u ? hold * 2u : hold;
                 eighths--; since = 0; g_narrow_changes++;
@@ -2206,6 +2207,10 @@ static void lag_observe(void)
     s_lag_seen = done;
     s_lag_seen_tb = now;
 }
+
+/* For a thread that comes by about every millisecond (ps3/src/sound.cpp). The refresh alone is too rare: a picture that is
+ * finished just after one counts as 16 ms then. */
+void rsx_look(void) { lag_observe(); }
 
 void rsx_frame_timing(double *rsx_ms, double *lag_ms, double *period_ms)
 {
