@@ -804,7 +804,7 @@ volatile u32 g_rsx_last_behind;     /* ticks from a picture's last command to it
 u32 g_narrow_pictures, g_narrow_changes;
 static void fit_width(void)
 {
-    static u32 eighths = 8, late, early, seen, since, hold = 300;
+    static u32 eighths = 8, late, early, seen, since, hold = 300, wider;
     static int test = -1;
     extern u32 g_rsx_behind_count;
     const u32 full = g_rsx.efb_width, took = g_rsx_last_behind, least = g_rsx.height >= 1080u ? 5u : 6u;
@@ -827,10 +827,10 @@ static void fit_width(void)
             /* One that takes far too long may go down to the Wii's own 640 columns */
             if (eighths > least || (eighths > 4u && took > 79800u * 36u)) {
                 /* Wider was too much again right away: stay at this one for longer each time */
-                hold = since > 900u ? 300u : hold < 2400u ? hold * 2u : hold;
-                eighths--; since = 0; g_narrow_changes++;
+                hold = !wider || since > 900u ? 300u : hold < 2400u ? hold * 2u : hold;
+                eighths--; since = wider = 0; g_narrow_changes++;
             }
-        } else if (early >= 90u && since >= hold) { eighths++; early = late = since = 0; g_narrow_changes++; }
+        } else if (early >= 90u && since >= hold) { eighths++; early = late = since = 0; wider = 1u; g_narrow_changes++; }
     }
     g_rsx.width = (full * eighths / 8u) & ~7u;
     if (eighths < 8u) g_narrow_pictures++;
@@ -2162,8 +2162,8 @@ static volatile u32 *s_fence_label;
  * commands: the RSX report methods wedged the RSX on this setup. */
 #define LAG_SLOTS 16u
 static u64 s_lag_queued_tb[LAG_SLOTS];
-static u32 s_lag_last_queued;
-static u32 s_lag_seen;
+static volatile u32 s_lag_last_queued;
+static volatile u32 s_lag_seen;
 static u64 s_lag_seen_tb;
 static volatile double s_lag_ms, s_lag_period_ms;
 
@@ -2196,21 +2196,22 @@ static void lag_queued(void)
 }
 static void lag_observe(void)
 {
-    u32 done;
+    u32 done, seen = s_lag_seen;
     u64 now;
     if (!s_label_prepared)
         return;
     done = *s_label_prepared;
-    if ((s32)(done - s_lag_seen) <= 0 || (s32)(s_lag_last_queued - done) >= (s32)LAG_SLOTS)
+    if ((s32)(done - seen) <= 0 || (s32)(s_lag_last_queued - done) < 0 || (s32)(s_lag_last_queued - done) >= (s32)LAG_SLOTS)
         return;
+    if (!__sync_bool_compare_and_swap(&s_lag_seen, seen, done))
+        return;     /* another thread looked at the same moment */
     now = timebase();
     s_lag_ms = (double)(now - s_lag_queued_tb[done % LAG_SLOTS]) / 79800.0;
     g_rsx_last_behind = (u32)(now - s_lag_queued_tb[done % LAG_SLOTS]);
     g_rsx_behind_ticks += now - s_lag_queued_tb[done % LAG_SLOTS]; g_rsx_behind_count++;
     if (now - s_lag_queued_tb[done % LAG_SLOTS] > 79800u * 14u) g_rsx_behind_long++;
     if (s_lag_seen_tb)
-        s_lag_period_ms = (double)(now - s_lag_seen_tb) / 79800.0 / (double)(done - s_lag_seen);
-    s_lag_seen = done;
+        s_lag_period_ms = (double)(now - s_lag_seen_tb) / 79800.0 / (double)(done - seen);
     s_lag_seen_tb = now;
 }
 
