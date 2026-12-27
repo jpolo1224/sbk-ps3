@@ -4,6 +4,7 @@
 #include "ps3_runtime.h"
 #include "font.h"
 #include "../gx/src/video/rsx/pad_pictures.h"
+#include <sysutil/sysutil.h>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -26,14 +27,15 @@ extern "C" void gx_overlay_end(void);
 #define FILE_AT PS3_USRDIR "/settings.txt"
 namespace {
 const char *const OFF_ON[] = {"Off", "On"}, *const PICTURES[] = {"Wii", "PlayStation"},
-    *const ACTS[] = {"Nothing", "A (jump, OK)", "B (Soul Surge, back)", "Z (guard, talk)", "C", "Swing the sword", "Shake the Nunchuk"};
+    *const ACTS[] = {"Nothing", "A (jump, OK)", "B (Soul Surge, back)", "Z (guard, talk)", "C", "Swing the sword", "Shake the Nunchuk"},
+    *const LANGUAGES[] = {"The PS3's own", "English", "French", "Spanish", "German", "Italian", "Japanese"};
 struct Setting { const char *key, *name; int low, high, step, standard; const char* const* names; };
 const Setting SETTINGS[S_COUNT] = {
     {"volume", "Volume", 0, 100, 5, 100, nullptr},
     {"cross", "Cross", 0, 6, 1, ACT_A, ACTS}, {"circle", "Circle", 0, 6, 1, ACT_B, ACTS}, {"square", "Square", 0, 6, 1, ACT_SWING, ACTS}, {"triangle", "Triangle", 0, 6, 1, ACT_C, ACTS},
     {"l1", "L1", 0, 6, 1, ACT_Z, ACTS}, {"r1", "R1", 0, 6, 1, ACT_B, ACTS}, {"l2", "L2", 0, 6, 1, ACT_SHAKE, ACTS}, {"r2", "R2", 0, 6, 1, ACT_B, ACTS},
     {"dead_zone", "Stick dead zone", 5, 50, 1, 11, nullptr}, {"vibration", "Vibration", 0, 1, 1, 1, OFF_ON}, {"vibration_strength", "Vibration strength", 10, 100, 10, 100, nullptr},
-    {"button_pictures", "Button pictures", 0, 1, 1, 1, PICTURES}};
+    {"button_pictures", "Button pictures", 0, 1, 1, 1, PICTURES}, {"language", "Language", 0, 6, 1, 0, LANGUAGES}};
 // Without A and B nobody gets past the title: what the game cannot be played without always stays on a button
 const int NEEDED[] = {ACT_A, ACT_B, ACT_Z, ACT_SWING};
 int holders(int act) { int n = 0; for (int i = S_CROSS; i <= S_R2; i++) n += set[i] == act; return n; }
@@ -62,6 +64,12 @@ void settings_load() {
     }
     for (int a : NEEDED) if (!holders(a)) { ps3_log("[menu] action %d was on no button: the buttons are reset\n", a); for (int i = S_CROSS; i <= S_R2; i++) standard(i); break; }
     apply();
+}
+int settings_language() {  // the PS3 counts Japanese, English, French, Spanish, German, Italian; the Wii Japanese, English, German, French, Spanish, Italian
+    static const uint8_t chosen[] = {1, 1, 3, 4, 2, 5, 0}, own[] = {0, 1, 3, 4, 2, 5};
+    if (set[S_LANGUAGE]) return chosen[set[S_LANGUAGE]];
+    s32 v = 1; sysUtilGetSystemParamInt(0x0111, &v); ps3_log("[menu] the console's language is %d\n", int(v));
+    return v >= 0 && v < 6 ? own[v] : 1;
 }
 // Which button the game's pictures show for one of the Wii's
 extern "C" int pad_picture_for(int wii) {
@@ -143,7 +151,7 @@ void pictures() {  // ours: four bits a dot, in tiles of 8 x 8
 enum { DO_BACK = 100, DO_STANDARD };
 struct Tab { const char* name; short rows[12]; const char* note; };
 const Tab TABS[] = {
-    {"Game", {S_VOLUME, S_PICTURES, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, DO_STANDARD, DO_BACK, -1}, "The buttons shown in the game follow the Buttons page."},
+    {"Game", {S_LANGUAGE, S_VOLUME, S_PICTURES, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, DO_STANDARD, DO_BACK, -1}, "A new language starts the next time you open the game."},
     {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "A, B, Z and the sword always stay on a button."}};
 constexpr int TAB_COUNT = sizeof TABS / sizeof *TABS;
 int s_tab, s_row;
