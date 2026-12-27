@@ -17,6 +17,7 @@ struct Player {
 } s_player[PLAYERS] = {{-1}, {-1}, {-1}, {-1}};
 bool s_up, s_taken; int s_copies = -1;
 int stick(unsigned v) { const int x = int(v & 255) - 128, dead = set[S_DEAD] * 128 / 100; return x > -dead && x < dead ? 0 : x * 3 / 4; }
+uint16_t buttons(const padData& p);
 bool does(const padData& p, int act) {
     if (p.len <= 0) return false;
     const unsigned on[] = {p.BTN_CROSS, p.BTN_CIRCLE, p.BTN_SQUARE, p.BTN_TRIANGLE, p.BTN_L1, p.BTN_R1, p.BTN_L2, p.BTN_R2};
@@ -29,7 +30,7 @@ bool inLevel() { return at(0x80803D90u) != 0; }
 bool paused() { return at(0x80804390u) != 0; }     // the pause menu
 constexpr int PAUSES = 8;
 void settingsMenu() {
-    static int since; static bool swallow, pause; const padData p = s_player[0].pad; const bool both = p.len > 0 && p.BTN_SELECT && p.BTN_START;
+    static int since, up; static bool swallow, pause; const padData p = s_player[0].pad; const bool both = p.len > 0 && p.BTN_SELECT && p.BTN_START;
     unsigned m = both ? M_OPEN : 0;
     if (p.len > 0) {
         const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128;
@@ -37,7 +38,9 @@ void settingsMenu() {
         if (p.BTN_CROSS) m |= M_OK; if (p.BTN_CIRCLE) m |= M_BACK; if (p.BTN_L1) m |= M_PREV; if (p.BTN_R1) m |= M_NEXT;
     }
     const bool was = menu_open; menu_input(m); if (menu_open && !was) since = 0;
-    if (menu_open || was) swallow = true; else if (!m && !p.BTN_START && !p.BTN_SELECT) swallow = false;  // what closed it is not the game's
+    // what closed it is not the game's: all buttons are up for a while before it gets any again
+    if (menu_open || was) { swallow = true; up = 0; } else if (swallow) { up = buttons(p) || m ? 0 : up + 1; if (up > 10) swallow = false; }
+    if (menu_open != was) ps3_log("[menu] %s, %s\n", menu_open ? "open" : "closed", !inLevel() ? "no level" : paused() ? "paused" : "playing");
     if (!swallow) return;
     std::memset(&s_player[0].pad, 0, sizeof p); s_player[0].pad.len = p.len; s_player[0].pad.ANA_L_H = s_player[0].pad.ANA_L_V = 128;
     if (!menu_open) return;

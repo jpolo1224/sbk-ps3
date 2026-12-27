@@ -526,6 +526,7 @@ static u32 *tex_make_native(const BPTexture *t, const BPState *bp, TexEntry *e)
                     rc = tex_decode_paletted(f, t->address + at, w, h, (u32 *)tight, pal, pn, pf);
                 } else rc = tex_decode(f, t->address + at, w, h, (u32 *)tight);
                 if (rc != 0) { free(tight); rsxFree(to); return NULL; }
+                if (!l && at + tex_image_bytes(f, w, h) <= span) e->pads = (u8)pad_pictures(in, f, w, h, (u32 *)tight, w * 4u);
                 chain_put32((const u32 *)tight, w, h, (u32 *)out); out += w * h * 4u;
             }
             if (levels > 1 && l < 2) chain_sum(tight, bright ? 1 : 4, w, h, !l, l ? is : was);
