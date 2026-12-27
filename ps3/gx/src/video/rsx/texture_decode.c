@@ -12,6 +12,7 @@
 #include "tex_chain.h"
 #include "../../core/mem/memmap.h"
 #include "../../common/log.h"
+#include <altivec.h>
 
 /* ------------------------------------------------------------------ */
 /* Geometry                                                             */
@@ -217,6 +218,27 @@ static void decode_16bit(u32 addr, unsigned width, unsigned height, u32 *out,
                         is_5a3 ? tex_rgb5a3_to_rgba8(v)
                                : tex_rgb565_to_rgba8(v));
                 }
+}
+
+/* RGBA8, two lines of a tile at a time: 16 bytes hold a r of eight texels, the
+ * 16 bytes 32 further on their g b. A film is such an image, a new one every
+ * picture. Only for whole tiles and an `out` at a multiple of 16. */
+static void decode_rgba8_whole(const u8 *in, unsigned width, unsigned height, u32 *out)
+{
+    static const u8 order[2][16] __attribute__((aligned(16))) = {
+        {1, 16, 17, 0, 3, 18, 19, 2, 5, 20, 21, 4, 7, 22, 23, 6},
+        {9, 24, 25, 8, 11, 26, 27, 10, 13, 28, 29, 12, 15, 30, 31, 14}};
+    const vector unsigned char one = vec_ld(0, order[0]), two = vec_ld(0, order[1]);
+    const long line = (long)width * 4;
+    unsigned ty, tx;
+    for (ty = 0; ty < height; ty += 4, out += width * 3u)
+        for (tx = 0; tx < width; tx += 4, in += 64, out += 4) {
+            const vector unsigned char a = vec_ld(0, in), b = vec_ld(16, in), c = vec_ld(32, in), d = vec_ld(48, in);
+            u8 *to = (u8 *)out;
+            __asm__ volatile("dcbt 0,%0" : : "r"(in + 512));
+            vec_st(vec_perm(a, c, one), 0, to); vec_st(vec_perm(a, c, two), line, to);
+            vec_st(vec_perm(b, d, one), line * 2, to); vec_st(vec_perm(b, d, two), line * 3, to);
+        }
 }
 
 /* RGBA8's tile is 64 bytes in two halves: the first 32 hold alpha and red
@@ -431,7 +453,11 @@ int tex_decode(GXTextureFormat fmt, u32 addr, unsigned width, unsigned height,
     case GX_TF_IA8:    decode_ia8(addr, width, height, out);        return 0;
     case GX_TF_RGB565: decode_16bit(addr, width, height, out, 0);   return 0;
     case GX_TF_RGB5A3: decode_16bit(addr, width, height, out, 1);   return 0;
-    case GX_TF_RGBA8:  decode_rgba8(addr, width, height, out);      return 0;
+    case GX_TF_RGBA8:
+        if (!((width | height) & 3u) && !(addr & 15u) && !((uintptr_t)out & 15u) && mem_valid_span(addr) >= width * height * 4u)
+            decode_rgba8_whole((const u8 *)mem_ptr(addr), width, height, out);
+        else decode_rgba8(addr, width, height, out);
+        return 0;
     case GX_TF_CMPR:
         if (!((width | height) & 7u) && !(addr & 3u) && mem_valid_span(addr) >= width * height / 2u) chain_cmpr((const u8 *)mem_ptr(addr), width, height, out);
         else decode_cmpr(addr, width, height, out);
