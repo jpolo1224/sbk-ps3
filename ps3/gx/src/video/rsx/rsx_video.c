@@ -144,6 +144,7 @@ static u64 s_flip_issued_at;                       /* refreshes told of by then 
 static int s_late_flips, s_late_old;
 static volatile u32 s_late_done;
 
+static void lag_queued(void);
 static void lag_observe(void);
 
 static void flip_next(void)
@@ -1842,6 +1843,7 @@ void rsx_frame_end(void)
     __asm__ volatile("lwsync" ::: "memory");
     rsxSetWriteBackendLabel(g_rsx_ctx, RSX_LABEL_PREPARED, s_queued);
     rsx_flush_fenced(g_rsx_ctx);
+    lag_queued();
 
     g_rsx.frames++;
 
@@ -2154,12 +2156,10 @@ void rsx_set_vertex_base(struct _gcmCtxData *c, u32 base_offset)
 
 static volatile u32 *s_fence_label;
 
-/* How far behind the RSX runs, for rsx_frame_timing. Each frame opens with a
- * fence that lands once the RSX has drawn everything queued before it. When
- * each serial was first queued, and when it is first seen landed (every emit
- * and every vblank looks), gives how long after the CPU queued a frame the RSX
- * finished it, to within a vblank. It adds no RSX commands: the RSX report
- * methods wedged the RSX on this setup. */
+/* How far behind the RSX runs, for rsx_frame_timing and fit_width: from a picture's last command being handed over to the
+ * label that says it is finished, looked at about every millisecond. The frame fence cannot tell: it is written after the
+ * picture has been handed over, so it goes out with the next one and always lands a whole picture later. It adds no RSX
+ * commands: the RSX report methods wedged the RSX on this setup. */
 #define LAG_SLOTS 16u
 static u64 s_lag_queued_tb[LAG_SLOTS];
 static u32 s_lag_last_queued;
@@ -2188,13 +2188,19 @@ double rsx_display_hz(void)
 
 /* From the last command of a picture to the RSX being through with it, added up for the log */
 u64 g_rsx_behind_ticks; u32 g_rsx_behind_count, g_rsx_behind_long;
+static void lag_queued(void)
+{
+    s_lag_queued_tb[s_queued % LAG_SLOTS] = timebase();
+    __asm__ volatile("lwsync" ::: "memory");
+    s_lag_last_queued = s_queued;
+}
 static void lag_observe(void)
 {
     u32 done;
     u64 now;
-    if (!s_fence_label)
+    if (!s_label_prepared)
         return;
-    done = *s_fence_label;
+    done = *s_label_prepared;
     if ((s32)(done - s_lag_seen) <= 0 || (s32)(s_lag_last_queued - done) >= (s32)LAG_SLOTS)
         return;
     now = timebase();
@@ -2233,12 +2239,7 @@ void rsx_fence_emit(u32 serial)
 {
     if (!fence_label())
         return;
-    if (serial != s_lag_last_queued) {   /* rsx_fence_wait re-queues the one it waits on */
-        s_lag_queued_tb[serial % LAG_SLOTS] = timebase();
-        s_lag_last_queued = serial;
-    }
     rsxSetWriteBackendLabel(g_rsx_ctx, RSX_LABEL_FENCE, serial);
-    lag_observe();
 }
 
 u32 rsx_fence_done(void)
