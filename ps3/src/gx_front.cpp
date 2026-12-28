@@ -255,6 +255,52 @@ void showNow() {
     pictureDone(); skipPicture();
 }
 inline void before() { if (s_later) showNow(); }
+// The glare around the sun or the moon. When a picture is done, the game looks at the depth of 80 places on four lines out from
+// the light, 1 to 20 points away from it, by reading the console's picture memory at C8000000 (800D56B0): the nearer ones cover
+// it. On a PS3 textures lie there, and the glare came through walls. Here the RSX counts how much of a square of that size, as
+// far away as the light, can be seen, and GXPeekZ answers from that. It looks once the picture has gone to the screen, which leaves
+// the depth as it is on the console; here it is gone by then, so the square is drawn right before.
+extern "C" const uint32_t* const g_xf_words; extern "C" void gx_render_count(int); extern "C" int gx_render_counted(int, int);
+std::atomic<int> s_glareSeen{0};     // thousandths of the square
+size_t parse(const uint8_t* start, size_t n, bool list);
+constexpr uint32_t GLARE = game::SDA - 9944;     // the light whose glare is in the picture, until the game has looked
+void glare() {
+    const uint32_t o = at(GLARE); if (!inRam(o, 480)) return;
+    const float x = at<float>(o + 400), y = at<float>(o + 404), z = float(at(o + 360)) / 16777215.0f - 1.0f;
+    if (const int now = gx_render_counted(14, 14); now >= 0) s_glareSeen.store(now, std::memory_order_relaxed);
+    if (!(x > -20 && x < 660 && y > -20 && y < 500 && z >= -1 && z <= 0)) return;
+    uint8_t* const b = reinterpret_cast<uint8_t*>(uintptr_t(RING_MEMORY)); size_t n;     // corners have to lie in this memory; the ring uses the last half of BEFORE at most
+    const auto w32 = [&](uint32_t v) { std::memcpy(b + n, &v, 4); n += 4; };
+    const auto f32 = [&](float v) { std::memcpy(b + n, &v, 4); n += 4; };
+    const auto bp = [&](uint32_t v) { b[n++] = 0x61; w32(v); };
+    const auto cp = [&](uint8_t r, uint32_t v) { b[n++] = 8; b[n++] = r; w32(v); };
+    const auto xf = [&](uint32_t to, uint32_t count) { b[n++] = 0x10; w32((count - 1) << 16 | to); };
+    static const uint8_t REGS[] = {0x00, 0x20, 0x21, 0x28, 0x40, 0x41, 0x42, 0x59, 0xC0, 0xC1, 0xF3, 0xF5};
+    static const uint32_t MINE[] = {0x00000000, 0x20156156, 0x213D5335, 0x28000380, 0x40000007, 0x41000000, 0x42000000, 0x5902ACAB, 0xC008FFFF, 0xC108FFF0, 0xF33F0000, 0xF5000000};
+    static const uint16_t XF[][2] = {{0, 12}, {0x1009, 1}, {0x1018, 1}, {0x101A, 6}, {0x1020, 7}, {0x103F, 1}};
+    uint32_t was[12], words[28], lo = s_vcdLo, hi = s_vcdHi, a = s_vatA[0]; unsigned k = 0;
+    if (g_bp_registers[0xFE] != 0xFFFFFF) return;
+    for (unsigned i = 0; i < 12; i++) was[i] = uint32_t(REGS[i]) << 24 | (g_bp_registers[REGS[i]] & 0xFFFFFF);
+    for (auto& r : XF) for (unsigned i = 0; i < r[1]; i++) words[k++] = g_xf_words[r[0] + i];
+    n = 0; for (uint32_t v : MINE) bp(v);
+    cp(0x50, 1 << 9); cp(0x60, 0); cp(0x70, 1 | 4 << 1);
+    xf(0, 12); for (int i = 0; i < 12; i++) f32(i % 5 == 0 ? 1.0f : 0.0f);
+    xf(0x1009, 1); w32(0); xf(0x1018, 1); w32(words[13] & ~0x3Fu); xf(0x103F, 1); w32(0);
+    xf(0x101A, 6); f32(320); f32(-240); f32(16777215); f32(662); f32(582); f32(16777215);
+    xf(0x1020, 7); f32(1 / 320.0f); f32(-1); f32(-1 / 240.0f); f32(1); f32(1); f32(0); w32(1);
+    parse(b, n, false);
+    for (int k = 0; k < 9; k++) {
+        const float l = x - 21 + 14 * (k % 3), t = y - 21 + 14 * (k / 3); const size_t from = n;
+        b[n++] = 0x80; b[n++] = 0; b[n++] = 4;
+        for (int i = 0; i < 4; i++) { f32(i == 1 || i == 2 ? l + 14 : l); f32(i >= 2 ? t + 14 : t); f32(z); }
+        gx_render_count(1); parse(b + from, n - from, false); gx_render_count(0);
+    }
+    joinForGame();
+    n = 0; for (uint32_t v : was) bp(v);
+    cp(0x50, lo); cp(0x60, hi); cp(0x70, a);
+    k = 0; for (auto& r : XF) { xf(r[0], r[1]); for (unsigned i = 0; i < r[1]; i++) w32(words[k++]); }
+    parse(b, n, false);
+}
 void finished() { joinForGame(); s_finish.fetch_add(1, std::memory_order_release); kernel_ring(); }
 // registers whose writing does something: 45, 47, 48, 52, 64 to 68, FE
 constexpr uint32_t ACTS[8] = {0, 0, 1u << 5 | 1u << 7 | 1u << 8 | 1u << 18, 0x1Fu << 4, 0, 0, 0, 1u << 30};
@@ -262,7 +308,7 @@ void loadBp(uint32_t w) {
     if (s_later) { if (w == 0x45000002u) { finished(); showNow(); mkw_sink_load_bp(nullptr, w); return; } showNow(); }
     if (w >> 24 >= 0x49 && w >> 24 < 0x51) s_skipBp[(w >> 24) - 0x49] = w;
     if (w >> 24 == 0x52) {
-        if (w & 0x4000) { s_later = w; return; }
+        if (w & 0x4000) { glare(); s_later = w; return; }
         skipCopy(w);
         if (!s_skip.now) mkw_sink_load_bp(nullptr, w);
         return;
@@ -608,3 +654,22 @@ uint32_t causes() {
 }
 }
 
+// Only the game's grass says "the place with this number in the table". A picture is drawn twice where there is water, and
+// the second time the same table is written again, a few places further on when another number of tufts is in sight. The
+// console has read it by then; our second thread may be behind, and drew tufts out of the places of two. So the place itself goes along.
+GAME_FUNCTION(0x8056DE64, GXLoadPosMtxIndx) {
+    const uint32_t row = c.gpr[4] * 4, from = at(c.gpr[26] + 1436) + (c.gpr[3] & 0xFFFF) * 48;    // r26: the grass, 1436: its table (801DFFBC)
+    uint8_t b[5 + 48];
+    if (inRam(from, 48)) {
+        const uint32_t head = 11u << 16 | row; b[0] = 0x10; std::memcpy(b + 1, &head, 4); std::memcpy(b + 5, ram(from), 48);
+        gx::feed(b, sizeof b); return false;
+    }
+    const uint32_t w = c.gpr[3] << 16 | 11u << 12 | row; b[0] = 0x20; std::memcpy(b + 1, &w, 4);
+    gx::feed(b, 5); return false;
+}
+
+GAME_FUNCTION(0x80569D74, GXPeekZ) {     // only the glare asks; r22: how many points away from the light
+    const int seen = s_glareSeen.load(std::memory_order_relaxed);
+    at(c.gpr[5]) = seen > 0 && int(c.gpr[22]) * 50 <= seen ? 0xFFFFFFu : 0;
+    return false;
+}

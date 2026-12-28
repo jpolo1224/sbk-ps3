@@ -2982,6 +2982,46 @@ static FpEntry *fragment_program_for_state(const GXState *g, u32 clock)
     return e;
 }
 
+/* How much of nine small shapes can be seen: gx_render_count(1), the shape, gx_render_count(0), nine times over. What came
+ * out of it is known once the RSX has got that far, a picture or two later; gx_render_counted(size) gives the newest nine
+ * that are, in thousandths, or -1 while there are none. Nine, as an emulator may only say whether anything was seen. */
+#define SEEN_EACH 9u
+#define SEEN_AT 2004u                       /* the last of the RSX's places for reports; pixel_mark is not on at the same time */
+static unsigned s_seen_next;                /* 0 to 4 * SEEN_EACH - 1 */
+void gx_render_count(int on)
+{
+    gcmContextData *c = rsx_context();
+    if (!c || g_pixel_report) return;
+    batch_flush();
+    if (on) {
+        if (!(s_seen_next % SEEN_EACH)) efb_clear_now();
+        gcmGetReportDataAddress(SEEN_AT + s_seen_next)->timer = 0;
+        rsxSetZCullEnable(c, GCM_TRUE, GCM_FALSE);  /* an emulator counts only while this unit is on; no region is bound */
+        rsxSetClearReport(c, GCM_ZPASS_PIXEL_CNT); rsxSetZPixelCountEnable(c, GCM_TRUE);
+    } else {
+        rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, SEEN_AT + s_seen_next);
+        rsxSetZPixelCountEnable(c, GCM_FALSE); rsxSetZCullEnable(c, GCM_FALSE, GCM_FALSE);
+        s_seen_next = (s_seen_next + 1u) % (4u * SEEN_EACH);
+    }
+}
+int gx_render_counted(int w, int h)
+{
+    const u32 whole = (u32)((float)w * efb_sx() * (float)h * efb_sy());
+    unsigned i, k;
+    for (i = 1; whole && i <= 4u; i++) {
+        const unsigned at = SEEN_AT + (s_seen_next + (4u - i) * SEEN_EACH) % (4u * SEEN_EACH);
+        u32 sum = 0;
+        for (k = 0; k < SEEN_EACH; k++) {
+            const volatile gcmReportData *r = gcmGetReportDataAddress(at + k);
+            const u32 v = r->value;
+            if (!r->timer) break;
+            sum += v > whole ? whole : v;
+        }
+        if (k == SEEN_EACH) return (int)(sum * 1000u / (whole * SEEN_EACH));
+    }
+    return -1;
+}
+
 /* Where a picture's pixels go (debug/pixels.txt, gx_front.cpp): for one picture as it is, and one whose depth test lets
  * everything through, how many pixels each colour program worked on, how long the program is, and when the RSX was
  * through with it. On a real PS3 the times are what counts; an emulator can only show the pixels. */

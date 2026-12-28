@@ -18,6 +18,7 @@ GXState g_gx_state;
 
 /* The registers as they are, for the reader of commands: a write that changes nothing need not come here at all. */
 const u32 *const g_bp_registers = g_gx_state.bp.raw;
+const u32 *const g_xf_words = g_gx_state.xf.mem;
 
 /* ------------------------------------------------------------------ */
 /* XF                                                                   */

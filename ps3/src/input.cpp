@@ -131,9 +131,9 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     if (!good(c.gpr[3])) { at<uint8_t>(s + 0x28) = NOTHING; at<int8_t>(s + 0x29) = -1; return false; }
     const Player& p = s_player[c.gpr[3]]; at<uint16_t>(s) = buttons(p.pad);
     int x = 0, y = 0, z = G;
-    // a swing of the sword: down and to the left, over within a fifth of a second
+    // a swing of the sword: down and to the left, and one way only. There and back within a fifth of a second was two to the game.
     const double t = double(ticks() - p.swing) / double(TICKS);
-    if (p.swing && t < 0.2) { const double k = std::sin(t / 0.2 * 2 * 3.14159265); x = int(-250 * k); y = int(150 * k); z = G + int(350 * k); }
+    if (p.swing && t < 0.1) { const double k = std::sin(t / 0.1 * 3.14159265); x = int(-250 * k); y = int(150 * k); z = G + int(350 * k); }
     at<int16_t>(s + 2) = int16_t(x); at<int16_t>(s + 4) = int16_t(y); at<int16_t>(s + 6) = int16_t(z);
     at<uint8_t>(s + 0x28) = NUNCHUK; at<int8_t>(s + 0x29) = 0;
     // the Nunchuk: a short shake, forward and back
