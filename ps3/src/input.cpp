@@ -1,6 +1,7 @@
 // A PS3 controller as a Wii Remote with a Nunchuk: what the game's own pad library asks its driver for. The driver tells the
 // library about controllers and new samples through functions of the library's, which run as interrupts do (kernel_call).
 #include "ps3_runtime.h"
+#include "game_image.h"
 #include "menu.h"
 #include <cmath>
 #include <cstdio>
