@@ -128,7 +128,7 @@ GAME_FUNCTION(0x803D7408, WPADGetDpdFormat) GIVE(good(c.gpr[3]) ? s_player[c.gpr
 GAME_FUNCTION(0x803D7498, WPADControlDpd) { if (!good(c.gpr[3])) GIVE(-1) s_player[c.gpr[3]].pointer = c.gpr[4]; answer(c.gpr[5], c.gpr[3], 0); GIVE(0) }
 GAME_FUNCTION(0x803D8518, WPADControlExtension) GIVE(-1)
 // In the caves Sonic turns a beam of light with his sword. On a Wii the Remote is leaned for that: to a side, or its tip up and
-// down. The left stick leans it here, and it stays the way it was left. The game tells when that begins and ends.
+// down. The left stick leans it here, up for up, and it stays the way it was left. The game tells when that begins and ends.
 constexpr uint32_t BEAM_KIND = 0x806C5718u;
 static uint32_t s_beam;     // the beam, while he holds the sword into it
 static bool beamSound(CpuContext& c, uint32_t next) {     // what the game's two functions do: a sound, if there is a player for it
@@ -146,7 +146,7 @@ static void lean(uint32_t channel, const padData& p, int& x, int& y) {
     const uint64_t now = ticks(); float gone = float(double(now - last) / double(TICKS)); last = now; if (gone > 0.1f) gone = 0.1f;
     if (held) {
         much = much + gone * 4 > 1 ? 1 : much + gone * 4;
-        if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; tip -= gone * float(stick(p.ANA_L_V)) / 95.0f; }
+        if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; tip += gone * float(stick(p.ANA_L_V)) / 95.0f; }
         side = side > 1 ? 1 : side < -1 ? -1 : side; tip = tip > 1 ? 1 : tip < -1 ? -1 : tip;
     } else if (much > 0) { much -= gone * 4; if (much <= 0) much = side = tip = 0; }
     if (much > 0) { x += int(much * side * G); y += int(much * tip * G); }
