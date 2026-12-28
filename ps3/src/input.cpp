@@ -127,6 +127,30 @@ GAME_FUNCTION(0x803D73C4, WPADIsDpdEnabled) GIVE(good(c.gpr[3]) ? s_player[c.gpr
 GAME_FUNCTION(0x803D7408, WPADGetDpdFormat) GIVE(good(c.gpr[3]) ? s_player[c.gpr[3]].pointer : 0)
 GAME_FUNCTION(0x803D7498, WPADControlDpd) { if (!good(c.gpr[3])) GIVE(-1) s_player[c.gpr[3]].pointer = c.gpr[4]; answer(c.gpr[5], c.gpr[3], 0); GIVE(0) }
 GAME_FUNCTION(0x803D8518, WPADControlExtension) GIVE(-1)
+// In the caves Sonic turns a beam of light with his sword. On a Wii the Remote is held upright for that and leaned: to a side, or
+// to the front and back. The left stick leans it here, and it stays the way it was left. The game tells when that begins and ends.
+constexpr uint32_t BEAM_KIND = 0x806C5718u;
+static uint32_t s_beam;     // the beam, while he holds the sword into it
+static bool beamSound(CpuContext& c, uint32_t next) {     // what the game's two functions do: a sound, if there is a player for it
+    const uint32_t all = at(game::SDA - 10344), one = all ? at(all + 160) : 0;
+    if (!one || !at(one)) return false;
+    if (c.gpr[3]) c.gpr[3] += 48;
+    c.gpr[4] = 0; c.pc = next; return true;
+}
+GAME_FUNCTION(0x80184648, BeamHeld) { s_beam = c.gpr[3]; ps3_log("[pad] a beam of light, at %d %d\n", int(at<int32_t>(s_beam + 504)), int(at<int32_t>(s_beam + 500))); return beamSound(c, 0x8010BD4Cu); }
+GAME_FUNCTION(0x8018468C, BeamLeft) { ps3_log("[pad] the beam is left at %d %d\n", int(at<int32_t>(c.gpr[3] + 504)), int(at<int32_t>(c.gpr[3] + 500))); s_beam = 0; return beamSound(c, 0x8010BE0Cu); }
+static void lean(uint32_t channel, const padData& p, int& x, int& z) {
+    static float side, front, much; static uint64_t last;     // much: 0 lies level as always, 1 is held upright
+    const uint32_t b = s_beam; const bool held = b && inRam(b, 512) && at(b + 24) == BEAM_KIND && at<uint8_t>(b + 336) == 1;
+    const int who = held ? at<int8_t>(b + 337) : 0; if (channel != uint32_t(who < 0 ? 0 : who)) return;
+    const uint64_t now = ticks(); float gone = float(double(now - last) / double(TICKS)); last = now; if (gone > 0.1f) gone = 0.1f;
+    if (held) {
+        much = much + gone * 4 > 1 ? 1 : much + gone * 4;
+        if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; front += gone * float(stick(p.ANA_L_V)) / 95.0f; }
+        side = side > 1 ? 1 : side < -1 ? -1 : side; front = front > 1 ? 1 : front < -1 ? -1 : front;
+    } else if (much > 0) { much -= gone * 4; if (much <= 0) much = side = front = 0; }
+    if (much > 0) { x += int(much * side * G); z += int(much * (front - 1) * G); }
+}
 GAME_FUNCTION(0x803D5488, WPADRead) {
     const uint32_t s = c.gpr[4]; std::memset(ram(s), 0, 50);
     if (!good(c.gpr[3])) { at<uint8_t>(s + 0x28) = NOTHING; at<int8_t>(s + 0x29) = -1; return false; }
@@ -135,6 +159,7 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     // a swing of the sword: down and to the left, and one way only. There and back within a fifth of a second was two to the game.
     const double t = double(ticks() - p.swing) / double(TICKS);
     if (p.swing && t < 0.1) { const double k = std::sin(t / 0.1 * 3.14159265); x = int(-250 * k); y = int(150 * k); z = G + int(350 * k); }
+    lean(c.gpr[3], p.pad, x, z);
     at<int16_t>(s + 2) = int16_t(x); at<int16_t>(s + 4) = int16_t(y); at<int16_t>(s + 6) = int16_t(z);
     at<uint8_t>(s + 0x28) = NUNCHUK; at<int8_t>(s + 0x29) = 0;
     // the Nunchuk: a short shake, forward and back
@@ -142,19 +167,4 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     at<int16_t>(s + 0x2A) = int16_t(300 * j); at<int16_t>(s + 0x2E) = int16_t(G + int(300 * j));
     if (p.pad.len > 0) { at<int8_t>(s + 0x30) = int8_t(stick(p.pad.ANA_L_H)); at<int8_t>(s + 0x31) = int8_t(-stick(p.pad.ANA_L_V)); }
     return false;
-}
-
-// In the caves Sonic turns a beam of light with his sword, and the game points it the way the Wii Remote is tilted: 72 of a
-// player's block is to the side, 80 up and down, both from -1 to 1. A stick does that here, and the beam stays where it was left.
-GAME_FUNCTION(0x80183E74, TurnBeam) {
-    const uint32_t beam = c.gpr[3], pads = at(game::SDA - 10272); const int k = at<int8_t>(beam + 337) < 0 ? 0 : at<int8_t>(beam + 337);
-    if (at<uint8_t>(beam + 336) != 1 || !pads || k >= PLAYERS) return true;     // 1: he holds the sword into it
-    static float side, up; static uint64_t last; const uint64_t now = ticks(); float gone = float(double(now - last) / double(TICKS));
-    if (gone > 0.25f) { gone = 0; side = float(at<int32_t>(beam + 504)) / 2048.0f; up = float(at<int32_t>(beam + 500)) / 4096.0f; ps3_log("[pad] a beam of light, at %d %d\n", int(at<int32_t>(beam + 504)), int(at<int32_t>(beam + 500))); }
-    last = now;
-    const padData& p = s_player[k].pad;
-    if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; up -= gone * float(stick(p.ANA_L_V)) / 95.0f; }
-    side = side > 1 ? 1 : side < -1 ? -1 : side; up = up > 1 ? 1 : up < -1 ? -1 : up;
-    const uint32_t pad = pads + 768 + uint32_t(k) * 184; at<float>(pad + 72) = side; at<float>(pad + 80) = up;
-    return true;
 }
