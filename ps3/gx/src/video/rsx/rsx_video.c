@@ -576,7 +576,6 @@ int rsx_ring_low(void)
 /* Where the RSX is in the command buffer, and what it is looking at there:
  * PUT/GET/REF from the control registers and the words at GET. A GET that
  * stops short of PUT names the command the GPU is stuck on. */
-unsigned rsx_frames_shown(void) { return (unsigned)g_rsx.frames; }
 int rsx_debug_state(char *out, unsigned cap)
 {
     gcmControlRegister *ctrl = gcmGetControlRegister();

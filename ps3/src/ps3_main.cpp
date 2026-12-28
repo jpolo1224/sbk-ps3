@@ -19,7 +19,6 @@
 SYS_PROCESS_PARAM(1001, 0x100000)
 extern "C" { extern FILE *ps3_log_err, *ps3_log_out; void ps3_call_game(uint32_t address, CpuContext*); }  // ps3/compat/ps3compat.c, glue.S
 void kernel_start();
-extern "C" { unsigned rsx_frames_shown(void); int rsx_debug_state(char* out, unsigned cap); }
 namespace {
 size_t readTo(const char* name, uint8_t* to, size_t room) {
     char path[256]; snprintf(path, sizeof path, PS3_USRDIR "/disc/%s", name);
@@ -66,16 +65,8 @@ void lowMemory() {
         {0x80003140u, 0x00230E18u}, {0x80003144u, 0x00030310u}, {0x80003148u, 0x93600000u}, {0x8000314Cu, 0x93620000u}, {0x80003180u, at(0x80000000u)}, {0x80003184u, 0x80000000u}, {0x80003188u, 0x00230E18u}, {0x80003194u, 0}};
     for (auto& e : list) at(e[0]) = e[1];
 }
-// No new picture for six seconds: the log says once what every part is doing. If even this is missing, the whole console stood still
-void stillThere() {
-    static unsigned was, still, told; const unsigned now = rsx_frames_shown();
-    if (now != was) { if (still >= 6 && told <= 8) ps3_log("[ps3] pictures again after %u s\n", still); was = now; still = 0; return; }
-    if (!now || ++still != 6 || ++told > 8) return;
-    ps3_log("[ps3] NO NEW PICTURE for 6 s, after %u\n", now);
-    static char line[512]; rsx_debug_state(line, sizeof line); ps3_log("%s", line); kernel_status();
-}
 void* watch(void*) {
-    for (unsigned s = 1;; s++) { sleep(1); stillThere(); if (s == 3 || s == 8 || s == 20 || s == 40 || s % 60 == 0) kernel_status(); }
+    for (unsigned s = 1;; s++) { sleep(1); if (s == 3 || s == 8 || s == 20 || s == 40 || s % 60 == 0) kernel_status(); }
 }
 void* run(void*) {
     ps3_start_runtime();

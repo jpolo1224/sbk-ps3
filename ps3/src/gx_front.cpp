@@ -260,16 +260,14 @@ inline void before() { if (s_later) showNow(); }
 // it. On a PS3 textures lie there, and the glare came through walls. Here the RSX counts how much of a square of that size, as
 // far away as the light, can be seen, and GXPeekZ answers from that. It looks once the picture has gone to the screen, which leaves
 // the depth as it is on the console; here it is gone by then, so the square is drawn right before.
-extern "C" const uint32_t* const g_xf_words; extern "C" void gx_render_count(int); extern "C" int gx_render_counted(int, int); extern "C" int gx_render_count_way(int, int);
+extern "C" const uint32_t* const g_xf_words; extern "C" void gx_render_count(int); extern "C" int gx_render_counted(int, int);
 std::atomic<int> s_glareSeen{0};     // thousandths of the square
 size_t parse(const uint8_t* start, size_t n, bool list);
 constexpr uint32_t GLARE = game::SDA - 9944;     // the light whose glare is in the picture, until the game has looked
 void glare() {
     const uint32_t o = at(GLARE); if (!inRam(o, 480)) return;
-    float x = at<float>(o + 400), y = at<float>(o + 404), z = float(at(o + 360)) / 16777215.0f - 1.0f;
-    const int way = gx_render_count_way(14, 14); if (way == 1 || way == 4) return;
-    if (!way) x = 320, y = 240, z = -0.5f;       // the first time: in the middle, and nothing covers them
-    else if (const int now = gx_render_counted(14, 14); now >= 0) s_glareSeen.store(now, std::memory_order_relaxed);
+    const float x = at<float>(o + 400), y = at<float>(o + 404), z = float(at(o + 360)) / 16777215.0f - 1.0f;
+    if (const int now = gx_render_counted(14, 14); now >= 0) s_glareSeen.store(now, std::memory_order_relaxed);
     if (!(x > -20 && x < 660 && y > -20 && y < 500 && z >= -1 && z <= 0)) return;
     uint8_t* const b = reinterpret_cast<uint8_t*>(uintptr_t(RING_MEMORY)); size_t n;     // corners have to lie in this memory; the ring uses the last half of BEFORE at most
     const auto w32 = [&](uint32_t v) { std::memcpy(b + n, &v, 4); n += 4; };
@@ -284,7 +282,7 @@ void glare() {
     if (g_bp_registers[0xFE] != 0xFFFFFF) return;
     for (unsigned i = 0; i < 12; i++) was[i] = uint32_t(REGS[i]) << 24 | (g_bp_registers[REGS[i]] & 0xFFFFFF);
     for (auto& r : XF) for (unsigned i = 0; i < r[1]; i++) words[k++] = g_xf_words[r[0] + i];
-    n = 0; for (uint32_t v : MINE) bp(!way && v >> 24 == 0x40 ? 0x4000000Fu : v);
+    n = 0; for (uint32_t v : MINE) bp(v);
     cp(0x50, 1 << 9); cp(0x60, 0); cp(0x70, 1 | 4 << 1);
     xf(0, 12); for (int i = 0; i < 12; i++) f32(i % 5 == 0 ? 1.0f : 0.0f);
     xf(0x1009, 1); w32(0); xf(0x1018, 1); w32(words[13] & ~0x3Fu); xf(0x103F, 1); w32(0);

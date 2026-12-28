@@ -2988,25 +2988,6 @@ static FpEntry *fragment_program_for_state(const GXState *g, u32 clock)
 #define SEEN_EACH 9u
 #define SEEN_AT 2004u                       /* the last of the RSX's places for reports; pixel_mark is not on at the same time */
 static unsigned s_seen_next;                /* 0 to 4 * SEEN_EACH - 1 */
-/* A PS3 counts without its Zcull unit, and that unit stays off there. An emulator may count only while it is on. So the
- * first nine shapes are ones nothing can cover, counted with the unit off: 0 not tried, 1 waiting for them, 2 they were
- * counted, 3 they were not, so the unit is needed, 4 no answer ever came. */
-static int s_count_way;
-static void seen_forget(void) { unsigned i; for (i = 0; i < 4u * SEEN_EACH; i++) gcmGetReportDataAddress(SEEN_AT + i)->timer = 0; }
-int gx_render_counted(int w, int h);
-int gx_render_count_way(int w, int h)
-{
-    static unsigned waited;
-    if (s_count_way == 0) { seen_forget(); s_count_way = 1; return 0; }
-    if (s_count_way == 1) {
-        const int seen = gx_render_counted(w, h);
-        if (seen < 0 && ++waited < 300u) return 1;
-        s_count_way = seen < 0 ? 4 : seen > 0 ? 2 : 3;
-        seen_forget();
-        LOG_INFO(LOG_CORE, "counting what is seen: way %d (%d after %u pictures)", s_count_way, seen, waited);
-    }
-    return s_count_way;
-}
 void gx_render_count(int on)
 {
     gcmContextData *c = rsx_context();
@@ -3015,11 +2996,11 @@ void gx_render_count(int on)
     if (on) {
         if (!(s_seen_next % SEEN_EACH)) efb_clear_now();
         gcmGetReportDataAddress(SEEN_AT + s_seen_next)->timer = 0;
-        if (s_count_way == 3) rsxSetZCullEnable(c, GCM_TRUE, GCM_FALSE);    /* never on a PS3; no region is bound */
+        rsxSetZCullEnable(c, GCM_TRUE, GCM_FALSE);  /* an emulator counts only while this unit is on; no region is bound */
         rsxSetClearReport(c, GCM_ZPASS_PIXEL_CNT); rsxSetZPixelCountEnable(c, GCM_TRUE);
     } else {
         rsxSetReport(c, GCM_ZPASS_PIXEL_CNT, SEEN_AT + s_seen_next);
-        rsxSetZPixelCountEnable(c, GCM_FALSE); if (s_count_way == 3) rsxSetZCullEnable(c, GCM_FALSE, GCM_FALSE);
+        rsxSetZPixelCountEnable(c, GCM_FALSE); rsxSetZCullEnable(c, GCM_FALSE, GCM_FALSE);
         s_seen_next = (s_seen_next + 1u) % (4u * SEEN_EACH);
     }
 }
