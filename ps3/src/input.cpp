@@ -142,3 +142,18 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     if (p.pad.len > 0) { at<int8_t>(s + 0x30) = int8_t(stick(p.pad.ANA_L_H)); at<int8_t>(s + 0x31) = int8_t(-stick(p.pad.ANA_L_V)); }
     return false;
 }
+
+// In the caves Sonic turns a beam of light with his sword, and the game points it the way the Wii Remote is tilted: 72 of a
+// player's block is to the side, 80 up and down, both from -1 to 1. A stick does that here, and the beam stays where it was left.
+GAME_FUNCTION(0x80183E74, TurnBeam) {
+    const uint32_t beam = c.gpr[3], pads = at(game::SDA - 10272); const int k = at<int8_t>(beam + 337) < 0 ? 0 : at<int8_t>(beam + 337);
+    if (at<uint8_t>(beam + 336) != 1 || !pads || k >= PLAYERS) return true;     // 1: he holds the sword into it
+    static float side, up; static uint64_t last; const uint64_t now = ticks(); float gone = float(double(now - last) / double(TICKS));
+    if (gone > 0.25f) { gone = 0; side = float(at<int32_t>(beam + 504)) / 2048.0f; up = float(at<int32_t>(beam + 500)) / 4096.0f; ps3_log("[pad] a beam of light, at %d %d\n", int(at<int32_t>(beam + 504)), int(at<int32_t>(beam + 500))); }
+    last = now;
+    const padData& p = s_player[k].pad;
+    if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; up -= gone * float(stick(p.ANA_L_V)) / 95.0f; }
+    side = side > 1 ? 1 : side < -1 ? -1 : side; up = up > 1 ? 1 : up < -1 ? -1 : up;
+    const uint32_t pad = pads + 768 + uint32_t(k) * 184; at<float>(pad + 72) = side; at<float>(pad + 80) = up;
+    return true;
+}

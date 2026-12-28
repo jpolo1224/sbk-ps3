@@ -43,6 +43,7 @@ Play a level or two, then [open an issue](https://github.com/jpolo1224/sbk-ps3/i
 | Button | On the Wii |
 | --- | --- |
 | Left stick | Control stick |
+| Left stick, while Sonic holds his sword into a beam of light | Tilt the Wii Remote |
 | Square | Swing the Wii Remote (sword) |
 | Cross | A |
 | Circle, R1 or R2 | B |
