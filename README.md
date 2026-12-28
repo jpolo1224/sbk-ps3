@@ -56,7 +56,7 @@ Play a level or two, then [open an issue](https://github.com/jpolo1224/sbk-ps3/i
 | L3 / R3 | 1 / 2 |
 | Select + Start | The port's settings |
 
-On the title screen, press Cross and Circle together. You can change the buttons in the settings, and the pictures in the game follow.
+On the title screen, press Cross and Circle together. You can change the buttons in the settings, and the pictures in the game follow. The settings can also turn up and down around for the beams of light.
 
 ## About the code
 
