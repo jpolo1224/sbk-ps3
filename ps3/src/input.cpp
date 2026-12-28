@@ -127,8 +127,8 @@ GAME_FUNCTION(0x803D73C4, WPADIsDpdEnabled) GIVE(good(c.gpr[3]) ? s_player[c.gpr
 GAME_FUNCTION(0x803D7408, WPADGetDpdFormat) GIVE(good(c.gpr[3]) ? s_player[c.gpr[3]].pointer : 0)
 GAME_FUNCTION(0x803D7498, WPADControlDpd) { if (!good(c.gpr[3])) GIVE(-1) s_player[c.gpr[3]].pointer = c.gpr[4]; answer(c.gpr[5], c.gpr[3], 0); GIVE(0) }
 GAME_FUNCTION(0x803D8518, WPADControlExtension) GIVE(-1)
-// In the caves Sonic turns a beam of light with his sword. On a Wii the Remote is held upright for that and leaned: to a side, or
-// to the front and back. The left stick leans it here, and it stays the way it was left. The game tells when that begins and ends.
+// In the caves Sonic turns a beam of light with his sword. On a Wii the Remote is leaned for that: to a side, or its tip up and
+// down. The left stick leans it here, and it stays the way it was left. The game tells when that begins and ends.
 constexpr uint32_t BEAM_KIND = 0x806C5718u;
 static uint32_t s_beam;     // the beam, while he holds the sword into it
 static bool beamSound(CpuContext& c, uint32_t next) {     // what the game's two functions do: a sound, if there is a player for it
@@ -139,17 +139,17 @@ static bool beamSound(CpuContext& c, uint32_t next) {     // what the game's two
 }
 GAME_FUNCTION(0x80184648, BeamHeld) { s_beam = c.gpr[3]; ps3_log("[pad] a beam of light, at %d %d\n", int(at<int32_t>(s_beam + 504)), int(at<int32_t>(s_beam + 500))); return beamSound(c, 0x8010BD4Cu); }
 GAME_FUNCTION(0x8018468C, BeamLeft) { ps3_log("[pad] the beam is left at %d %d\n", int(at<int32_t>(c.gpr[3] + 504)), int(at<int32_t>(c.gpr[3] + 500))); s_beam = 0; return beamSound(c, 0x8010BE0Cu); }
-static void lean(uint32_t channel, const padData& p, int& x, int& z) {
-    static float side, front, much; static uint64_t last;     // much: 0 lies level as always, 1 is held upright
+static void lean(uint32_t channel, const padData& p, int& x, int& y) {
+    static float side, tip, much; static uint64_t last;     // much: so that it comes and goes softly
     const uint32_t b = s_beam; const bool held = b && inRam(b, 512) && at(b + 24) == BEAM_KIND && at<uint8_t>(b + 336) == 1;
     const int who = held ? at<int8_t>(b + 337) : 0; if (channel != uint32_t(who < 0 ? 0 : who)) return;
     const uint64_t now = ticks(); float gone = float(double(now - last) / double(TICKS)); last = now; if (gone > 0.1f) gone = 0.1f;
     if (held) {
         much = much + gone * 4 > 1 ? 1 : much + gone * 4;
-        if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; front += gone * float(stick(p.ANA_L_V)) / 95.0f; }
-        side = side > 1 ? 1 : side < -1 ? -1 : side; front = front > 1 ? 1 : front < -1 ? -1 : front;
-    } else if (much > 0) { much -= gone * 4; if (much <= 0) much = side = front = 0; }
-    if (much > 0) { x += int(much * side * G); z += int(much * (front - 1) * G); }
+        if (p.len > 0) { side += gone * float(stick(p.ANA_L_H)) / 95.0f; tip -= gone * float(stick(p.ANA_L_V)) / 95.0f; }
+        side = side > 1 ? 1 : side < -1 ? -1 : side; tip = tip > 1 ? 1 : tip < -1 ? -1 : tip;
+    } else if (much > 0) { much -= gone * 4; if (much <= 0) much = side = tip = 0; }
+    if (much > 0) { x += int(much * side * G); y += int(much * tip * G); }
 }
 GAME_FUNCTION(0x803D5488, WPADRead) {
     const uint32_t s = c.gpr[4]; std::memset(ram(s), 0, 50);
@@ -159,7 +159,7 @@ GAME_FUNCTION(0x803D5488, WPADRead) {
     // a swing of the sword: down and to the left, and one way only. There and back within a fifth of a second was two to the game.
     const double t = double(ticks() - p.swing) / double(TICKS);
     if (p.swing && t < 0.1) { const double k = std::sin(t / 0.1 * 3.14159265); x = int(-250 * k); y = int(150 * k); z = G + int(350 * k); }
-    lean(c.gpr[3], p.pad, x, z);
+    lean(c.gpr[3], p.pad, x, y);
     at<int16_t>(s + 2) = int16_t(x); at<int16_t>(s + 4) = int16_t(y); at<int16_t>(s + 6) = int16_t(z);
     at<uint8_t>(s + 0x28) = NUNCHUK; at<int8_t>(s + 0x29) = 0;
     // the Nunchuk: a short shake, forward and back
