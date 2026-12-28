@@ -36,6 +36,7 @@ int main(int c, char** v) {
     l.run();
     printf("%zu places our code names\n", ours.size());
     { FILE* f = fopen((std::string(v[2]) + "/inside.txt").c_str(), "w"); for (uint32_t a : inside) if (!l.entries.count(a)) fprintf(f, "%08X\n", a); fclose(f); }
+    if (const char* to = getenv("LIFT_IMAGE")) { FILE* f = fopen(to, "wb"); if (f) { fwrite(l.mem.data(), 1, l.mem.size(), f); fclose(f); } }  // all in its place, for reading
     printf("%zu instructions, %.2f MB -> %zu, %.2f MB (x%.3f); %zu entries, %zu traps, %zu special registers\n", l.ins.size(), l.ins.size() * 4 / 1e6, l.out.size(), l.out.size() * 4 / 1e6, double(l.out.size()) / l.ins.size(), l.entries.size(), l.traps.size(), l.spr.size());
     for (auto& e : l.count) printf("%8d %s\n", e.second, e.first.c_str());
     for (auto& e : l.odd) { printf("%s:", e.first.c_str()); for (size_t i = 0; i < e.second.size() && i < 8; i++) printf(" %08X", e.second[i]); puts(""); }
@@ -53,6 +54,9 @@ int main(int c, char** v) {
     std::vector<uint32_t> slots(l.spr.size()); for (auto& e : l.spr) slots[e.second] = uint32_t(e.first);
     t.push_back(uint32_t(slots.size())); t.insert(t.end(), slots.begin(), slots.end());
     f = fopen((std::string(v[2]) + "/tables.bin").c_str(), "wb"); for (uint32_t w : t) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
+    // where each instruction of the game went (the last bit: a block begins) and how many it has become, for tools/soon.py
+    f = fopen((std::string(v[2]) + "/map.bin").c_str(), "wb"); for (auto& i : l.ins) { uint8_t b[8]; game::put32(b, i.at); game::put32(b + 4, i.host | uint32_t(i.leader)); fwrite(b, 1, 8, f); } fclose(f);
+    f = fopen((std::string(v[2]) + "/words.bin").c_str(), "wb"); for (auto& i : l.ins) { uint8_t b[4]; game::put32(b, i.n + (i.wide ? 2 : 0)); fwrite(b, 1, 4, f); } fclose(f);
     // and which one each of ours stands for (tools/pipe.cpp)
     f = fopen((std::string(v[2]) + "/from.bin").c_str(), "wb"); for (int k : l.from) { uint8_t b[4]; game::put32(b, uint32_t(k)); fwrite(b, 1, 4, f); } fclose(f);
     printf("tables: %zu replaced functions, %u places\n", hle.size(), n);
