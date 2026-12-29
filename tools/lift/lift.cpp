@@ -634,6 +634,9 @@ void Lift::run() {
         case 59:
             if ((i.x & 31) == 24) { if (i.d != i.b) { E(Df(48, i.d, 13, ctx::ONE)); E(Af(59, i.d, i.d, i.b, 0, 18)); } else { int t = i.b ? 0 : 1; E(stfd(t, ctx::SPILL)); E(Df(48, t, 13, ctx::ONE)); E(Af(59, i.d, t, i.b, 0, 18)); E(lfd(t, ctx::SPILL)); } note("estimate"); if (i.rc) bad("float compare bits"); }
             else E(w);
+            // The places that turn the camera reach 1/64 further up and down (half their height is read here: at first in 800D6CB8, again in 800D6DB8): on a rail
+            // of Misty Lake's one begins at 100.00006 and Sonic slides at 100, so the camera kept looking at the last place's point.
+            if (pc == 0x800D6D1Cu || pc == 0x800D6E1Cu) { E(stfd(2, ctx::SPILL)); E(Df(48, 2, 13, ctx::BASE + 0x180 + 4 * 6)); E(Af(59, 0, 0, 2, 0, 21)); E(lfd(2, ctx::SPILL)); note("camera places a hair taller"); }
             single(i.d); break;
         case 63:
             if ((i.x & 31) == 26) { int t = i.d == 0 || i.b == 0 ? (i.d == 1 || i.b == 1 ? 2 : 1) : 0; E(stfd(t, ctx::SPILL)); E(Df(48, t, 13, ctx::ONE)); E(Af(63, i.d, 0, i.b, 0, 22)); E(Af(63, i.d, t, i.d, 0, 18)); E(lfd(t, ctx::SPILL)); note("estimate"); }
