@@ -74,9 +74,10 @@ int console_language() {
 // Which button the game's pictures show for one of the Wii's
 extern "C" int pad_picture_for(int wii) {
     if (!set[S_PICTURES]) return PAD_NONE;
-    static const int act[] = {ACT_A, ACT_B, ACT_Z, 0, 0, 0, ACT_SWING, ACT_SHAKE, 0}, own[] = {0, 0, 0, PAD_R3, PAD_START, PAD_SELECT, 0, 0, PAD_CROSSPAD},
+    static const int act[] = {ACT_A, ACT_B, ACT_Z, 0, 0, 0, ACT_SWING, ACT_SHAKE, 0, 0}, own[] = {0, 0, 0, PAD_R3, PAD_START, PAD_SELECT, 0, 0, PAD_CROSSPAD, PAD_LSTICK},
         pad[] = {PAD_CROSS, PAD_CIRCLE, PAD_SQUARE, PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2};
     if (wii < 0 || wii >= WII_KINDS) return PAD_NONE;
+    if (wii == WII_STICK && set[S_MOVE] == 1) return PAD_CROSSPAD;
     if (!act[wii]) return own[wii];
     for (int i = S_CROSS; i <= S_R2; i++) if (set[i] == act[wii]) return pad[i - S_CROSS];
     return PAD_NONE;
