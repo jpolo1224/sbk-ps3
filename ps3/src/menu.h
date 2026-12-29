@@ -1,6 +1,6 @@
 // The port's own settings (Select + Start) and the menu they are in. Closed, it costs nothing.
 #pragma once
-enum Set { S_VOLUME, S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, S_DEAD, S_RUMBLE, S_RUMBLE_SIZE, S_PICTURES, S_BEAM, S_COUNT };
+enum Set { S_VOLUME, S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, S_DEAD, S_RUMBLE, S_RUMBLE_SIZE, S_PICTURES, S_BEAM, S_MOVE, S_COUNT };
 enum Act { ACT_NONE, ACT_A, ACT_B, ACT_Z, ACT_C, ACT_SWING, ACT_SHAKE };
 extern int set[S_COUNT];
 void settings_load();

@@ -25,6 +25,13 @@ bool does(const padData& p, int act) {
     for (int i = 0; i < 8; i++) if (on[i] && set[S_CROSS + i] == act) return true;
     return false;
 }
+// Walking with the D-pad: it pushes the left stick all the way, and the stick is nothing (it may be broken) or the D-pad
+void directions(padData& p) {
+    if (!set[S_MOVE] || p.len <= 0) return;
+    const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128, right = !!p.BTN_RIGHT - !!p.BTN_LEFT, down = !!p.BTN_DOWN - !!p.BTN_UP, far = right && down ? 90 : 127;
+    p.ANA_L_H = unsigned(128 + right * far); p.ANA_L_V = unsigned(128 + down * far); const bool swapped = set[S_MOVE] == 2;
+    p.BTN_LEFT = swapped && x < -70; p.BTN_RIGHT = swapped && x > 70; p.BTN_UP = swapped && y < -70; p.BTN_DOWN = swapped && y > 70;
+}
 // Select and Start together open the settings. The game is told of nothing while they are open, but is paused first when a
 // level is being played.
 bool inLevel() { return at(0x80803D90u) != 0; }
@@ -68,7 +75,7 @@ void read() {
         if (here != p.here) { p.here = here; p.runs = false; std::memset(&p.pad, 0, sizeof p.pad); p.real = p.pad; ps3_log("[pad] player %d's controller %s\n", k + 1, here ? "here" : "gone"); }
         if (!here) continue;
         if (copy) p.pad = s_player[0].pad;
-        else { if (ioPadGetData(p.from, &now) == 0 && now.len > 0) p.real = now; p.pad = p.real; }     // it only tells of changes
+        else { if (ioPadGetData(p.from, &now) == 0 && now.len > 0) p.real = now; p.pad = p.real; directions(p.pad); }     // it only tells of changes
         if (s_taken) std::memset(&p.pad, 0, sizeof p.pad);
         if (!k) settingsMenu();
         else if (menu_open) { std::memset(&p.pad, 0, sizeof p.pad); }
