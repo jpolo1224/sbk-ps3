@@ -69,11 +69,12 @@ static float sign(int pad, float x, float y, float *half, u32 *color)
 }
 void pad_picture_draw(int pad, int turned, u32 w, u32 h, u32 *to, u32 pitch)
 {
-    /* turned 1: the game keeps this one lying on its side, its top to the right; 2: six dots around it are for its shadow */
+    /* turned 1: the game keeps this one lying on its side, its top to the right; 2: six dots around it are for its shadow; 3: the A
+     * button, whose room is wider than that of B: a little smaller, so that Cross and Circle look alike */
     const int side = turned == 1; const float room = turned == 2 ? 6.0f : 0.0f;
     const float bw = (float)(side ? h : w), bh = (float)(side ? w : h);
     const int wide = pad >= PAD_L1 && pad <= PAD_R3, cross = pad == PAD_CROSSPAD;
-    const float r = (bw < bh || wide ? bw : bh) / 2.0f - room, dot = 1.0f / r, tall = wide ? (bh / bw < 0.72f ? bh / bw : 0.72f) : 1.0f;
+    const float r = (bw < bh || wide ? bw : bh) / 2.0f * (turned == 3 && !wide ? 0.85f : 1.0f) - room, dot = 1.0f / r, tall = wide ? (bh / bw < 0.72f ? bh / bw : 0.72f) : 1.0f;
     u32 x, y;
     for (y = 0; y < h; y++, to = (u32 *)((u8 *)to + pitch))
         for (x = 0; x < w; x++) {
@@ -109,7 +110,7 @@ int pad_pictures(const u8 *raw, u32 fmt, u32 w, u32 h, u32 *pixels, u32 pitch)
         for (k = s->first, any = 0; k < (u32)s->first + s->count; k++) {
             const PadPlace *p = &k_places[k]; const int pad = pad_picture_for(p->wii);
             if (pad == PAD_NONE) continue;
-            pad_picture_draw(pad, p->turned, p->w, p->h, (u32 *)((u8 *)pixels + p->y * pitch) + p->x, pitch);
+            pad_picture_draw(pad, p->turned || p->wii ? p->turned : 3, p->w, p->h, (u32 *)((u8 *)pixels + p->y * pitch) + p->x, pitch);
         }
         return 1;
     }
