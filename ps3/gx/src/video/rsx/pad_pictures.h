@@ -8,7 +8,7 @@ extern "C" {
 /* What a button of the PS3's looks like */
 enum { PAD_NONE, PAD_CROSS, PAD_CIRCLE, PAD_SQUARE, PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_L3, PAD_R3, PAD_START, PAD_SELECT, PAD_CROSSPAD, PAD_LSTICK };
 /* What the game's picture shows */
-enum { WII_A, WII_B, WII_Z, WII_TWO, WII_PLUS, WII_MINUS, WII_REMOTE, WII_NUNCHUK, WII_POINTER, WII_STICK, WII_KINDS };
+enum { WII_A, WII_B, WII_Z, WII_TWO, WII_PLUS, WII_MINUS, WII_REMOTE, WII_NUNCHUK, WII_POINTER, WII_STICK, WII_ONE, WII_KINDS };
 /* Which of the PS3's stands for it, by the player's settings; PAD_NONE: the picture stays as it is (ps3/src/menu.cpp) */
 int pad_picture_for(int wii);
 extern volatile u32 g_pad_pictures_asked;       /* another number: the settings changed */

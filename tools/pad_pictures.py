@@ -59,7 +59,7 @@ if __name__ == '__main__':
     for x in every:
         if (x[4], x[5], x[6]) in wrong: print(x)
     if wrong: sys.exit(1)
-    K = 'A B Z 2 + - R N P S'.split(); places = []; sheets = []
+    K = 'A B Z 2 + - R N P S 1'.split(); places = []; sheets = []
     for (w, h, m), i in sorted(known.items()):
         if i not in [places[s[3]:s[3] + s[4]] for s in sheets]: at = len(places); places += i
         else: at = next(s[3] for s in sheets if places[s[3]:s[3] + s[4]] == i)
